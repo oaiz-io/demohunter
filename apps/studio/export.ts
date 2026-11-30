@@ -23,6 +23,7 @@ import {
   voiceSpans,
 } from "./model.js";
 import { readFormat } from "./format.js";
+import { exportFrames } from "./timeline-math.js";
 import { safeFile, writeJson } from "./storage.js";
 export async function exportReplay(
   dir: string,
@@ -76,7 +77,7 @@ export async function exportReplay(
   try {
     const { bundle } = renderer,
       durationMs = totalDuration(bundle.edits),
-      frames = Math.ceil((durationMs * fps) / 1000),
+      frames = exportFrames(durationMs, fps),
       duration = frames / fps;
     const missing = bundle.narration.segments.filter(
       (s) =>
