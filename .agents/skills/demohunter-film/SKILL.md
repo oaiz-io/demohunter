@@ -20,6 +20,8 @@ DemoHunter is an HTML video tool. A film is a timeline of **clips** (recorded fo
    - no recording (explainer, essay, data story, most shorts): `bun run studio new <project-dir> --title "<title>" --size 1920x1080` (or `1080x1920`, `1080x1080`). It writes the scene kit, a starter scene to replace and a `PLAN.md` template.
    - real product footage: write a tour (`demohunter` skill), then `bun run studio capture demos/<name>/<name>.tour.ts --project .demohunter/replays/<name>`. Capture needs a new directory, so keep that film's `PLAN.md` beside the tour.
 
+   - an existing React or Remotion film: `new`, then a scene page that renders the film's own components (`references/existing-films.md`).
+
    Build the beats roughly end to end first, then refine. A whole rough film shows you its problems; a polished first scene hides them.
 3. **Look at your frames.** `bun run studio sheet <project-dir>` writes contact sheets as JPEG files and prints their paths. Open them and look. This is how you see the film; you cannot judge one you have not seen. Read `references/look-at-it.md`.
 4. **Fix** what you saw, in order: wrong or unreadable, then timing, then detail. Look again at what you changed.
@@ -55,6 +57,7 @@ Pages may use local images, woff2 fonts, SVG and video files. Set `<meta name="d
 | A documentary or video essay | `references/genres/documentary.md` |
 | A data story or a film built on numbers | `references/genres/data.md` |
 | A vertical or square short for a feed | `references/genres/short.md` |
+| Open a film already made in React or Remotion | `references/existing-films.md` |
 
 Read `story.md`, `look.md`, `motion.md` and one genre file for every film. Read the others when you reach that step.
 

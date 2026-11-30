@@ -31,6 +31,10 @@ bun run studio new .demohunter/replays/tides --title "Why tides turn" --size 108
 
 The project has only HTML scene clips. `--size` takes any `WxH` from 100 to 8192 (default 1920x1080; for example 1080x1920 or 1080x1080). `new` writes the project files, the scene kit in `scenes/kit/`, a plain starter scene `scenes/opening.html` and a `PLAN.md` to fill in. The destination must be new. It prints JSON with the project path and the next commands. Add scenes and overlays in `edits.json` or through MCP, add music with `kit --mood …`, check the film with `sheet` and export it as usual. Tools that need a recording (`lift`, edits on recorded elements) refuse with a clear message; MCP element reads return empty results.
 
+### Films made in React or Remotion
+
+A film written as React components opens in Studio as it is. Start a project with `new`, then add one scene page per scene that renders the film's components at the frame Studio seeks to (`window.demohunterScene.seek(ms)` rendering with `flushSync`), and put the finished mix on the sound track. For Remotion, alias `remotion` and `@remotion/fonts` to small local modules when bundling the page. Preview, notes, agents, contact sheets and export then work on the real film. The [film skill](../../.agents/skills/demohunter-film/references/existing-films.md) has the page, the build and the frame-for-frame check.
+
 ### Contact sheets
 
 `sheet` shows the whole film in a few images, so an agent can look at it:

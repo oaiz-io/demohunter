@@ -49,6 +49,14 @@ export function totalDuration(edits: ReplayEdits): number {
   return edits.clips.reduce((sum, clip) => sum + clipDuration(clip), 0);
 }
 
+/** Frames an export of `durationMs` needs at `fps`. Clip lengths are often
+ * fractions of a millisecond (a 301-frame scene at 60 fps is 5016.67 ms), so
+ * their float sum can land a hair past a frame boundary; that must not add a
+ * frame the timeline does not have. */
+export function exportFrames(durationMs: number, fps: number): number {
+  return Math.ceil((durationMs * fps) / 1000 - 1e-6);
+}
+
 export function outputToSource(edits: ReplayEdits, outputMs: number): number {
   let remaining = Math.max(0, outputMs);
   // Scenes hold the recording where it stands (or where it will start).
