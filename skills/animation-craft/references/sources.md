@@ -1,0 +1,90 @@
+# Sources
+
+Every page here was opened and the used part was read in December 2026. "AO" is the Animation Obsessive newsletter, which often translates older texts; a quote from there is second-hand. Numbers have gaps because unused sources were removed.
+
+Not opened, so not quoted: *The Illusion of Life* (Thomas and Johnston), *The Animator's Survival Kit* (Richard Williams), Murch's *In the Blink of an Eye*, the original papers by Johansson and Michotte. They are worth reading in full.
+
+- [1] David OReilly, "Basic Animation Aesthetics", repost 2011: https://patronandswag.blogspot.com/2011/01/basic-animation-aesthetics-by-david.html
+- [2] Chuck Jones, *Fresh Air* interview 1989, reposted 2022: https://www.wusf.org/2022-11-24/the-fresh-air-interview-with-looney-tunes-animator-chuck-jones
+- [7] Kunstraum Dornbirn, essay on Švankmajer (author and year not noted): https://www.kunstraumdornbirn.at/en?p=1301
+- [8] AO, "Two Views of Movement", 2025 (free part only; the rest is paywalled): https://animationobsessive.substack.com/p/two-views-of-movement
+- [9] Matias Poggini, "Beyond the Visible", *animationstudies 2.0*, 2018: https://blog.animationstudies.org/?p=2400
+- [10] AO, "Don't Call It 'Limited' Animation", 2021: https://animationobsessive.substack.com/p/dont-call-it-limited-animation
+- [11] AO, "Hayao Miyazaki and the Art of Running" (1980 essay, translated by Parker Machemer): https://animationobsessive.substack.com/p/hayao-miyazaki-on-running
+- [12] Cartoon Research, Animation Anecdotes 188 (Avery, 1980 interview): https://cartoonresearch.com/index.php/animation-anecdotes-188/
+- [13] Chuck Jones on Tex Avery, 1980, Cartoon Brew: https://www.cartoonbrew.com/?p=104583
+- [14] Matteo Watzky, "Yoshinori Kanada and the nature of animation", Animétudes, 2021: https://animetudes.com/2021/07/21/yoshinori-kanada-and-the-nature-of-animation/
+- [15] Matteo Watzky, "Directing Kanada", Animétudes, 2021: https://animetudes.com/2021/05/15/directing-kanada/
+- [16] Mike Toole, "Dezaki's Due", Anime News Network, 2011: https://www.animenewsnetwork.com/the-mike-toole-show/2011-04-24
+- [17] Bob Persichetti interview, Cartoon Brew, 2018: https://cartoonbrew.com/interviews/if-we-could-do-anything-our-own-way-what-would-we-do-a-conversation-with-spider-man-co-director-bob-persichetti-168009.html
+- [18] Joel Crawford interview, TheWrap: https://www.thewrap.com/puss-in-boots-the-last-wish-director-joel-crawford/
+- [19] Alan Hawkins, by Ian Failes, befores & afters, 2023: https://beforesandafters.com/2023/06/17/the-across-the-spider-verse-spider-punk-character-hobie-was-animated-with-different-frame-rates-for-different-parts-of-his-own-body-and-accessories/
+- [21] Glenn Vanderburg, "Emptiness", 2002: https://vanderburg.org/blog/2002/09/23/emptiness.html ; No Film School, 2013: https://nofilmschool.com/2013/09/master-of-ma-director-hayao-miyazaki-set-to-retire
+- [22] Genndy Tartakovsky interview, Cartoon Brew, 2019: https://www.cartoonbrew.com/interviews/primal-creator-genndy-tartakovsky-animation-is-too-fast-i-wanted-to-slow-things-down-184158.html
+- [23] Trevor Hogg on *Vengeance Most Fowl*, VFX Voice, 2025: https://vfxvoice.com/?p=13144269
+- [24] AO, "Breaking Away from Disney Animation", 2024: https://animationobsessive.substack.com/p/breaking-away-from-disney-animation
+- [25] AO, "When Two Drawings Are Plenty", 2023: https://animationobsessive.substack.com/p/when-two-drawings-are-plenty
+- [26] Isao Takahata interview, Den of Geek, 2015: https://www.denofgeek.com/?p=97238
+- [29] Thinking Animation (Angie Jones), on eyes: https://www.thinkinganimation.com/eyes
+- [30] Animation Mentor newsletter, "Blinks", Nov 2005 (author not confirmed): https://newsletters.animationmentor.com/newsletter/1105/feature_tiptricks.html
+- [31] AO, on Trnka's *A Midsummer Night's Dream*: https://animationobsessive.substack.com/p/shakespeare-and-the-puppet-master
+- [32] AO, "Masks Full of Feeling" (Kawamoto): https://animationobsessive.substack.com/p/masks-full-of-feeling
+- [33] Lotte Reiniger, "Scissors make films", *Sight & Sound*, 1936: https://www.bfi.org.uk/sight-and-sound/features/scissors-make-films-lotte-reiniger-creating-her-magical-animations
+- [34] Masaaki Yuasa interview, Sakuga Blog, 2017: https://blog.sakugabooru.com/2017/03/29/lu-over-the-wall-masaaki-yuasa-interview-part-2
+- [35] Michaël Dudok de Wit interview, The Film Stage, 2016: https://thefilmstage.com/features/the-red-turtle-director-talks-working-with-studio-ghibli-animating-sans-dialogue-more/
+- [36] Yuri Norstein TV interview, 2007, translated by niffiwan: https://niffiwan.livejournal.com/4472.html
+- [37] Leslie Bishko, "The Uses and Abuses of Cartoon Style in Animation", *Animation Studies* 2, 2007: https://journal.animationstudies.org/article/id/7/
+- [38] AO, "Magic Paper", 2022 (hinge story quoted from Clare Kitson): https://animationobsessive.substack.com/p/magic-paper
+- [39] AO, guide to Norstein: https://animationobsessive.substack.com/p/a-guide-to-yuri-norstein-hedgehog
+- [40] Tomm Moore and Ross Stewart, School of Motion: https://www.schoolofmotion.com/blog/wolfwalk-on-the-wild-side-tomm-moore-and-ross-stewart
+- [42] Nick Park, It's Nice That, 2024: https://www.itsnicethat.com/features/wallace-and-gromit-vengeance-most-fowl-animation-spotlight-161224
+- [43] Adam Elliot, *Sight and Sound*, 2025: https://www.bfi.org.uk/sight-and-sound/interviews/audience-will-forgive-bad-animating-theyll-never-forgive-bad-story-adam-elliot-memoir-snail
+- [45] RedShark on *Arcane*: https://redsharknews.com/why-netflixs-arcane-looks-so-good-how-fortiche-ramped-up-the-animation-pipeline
+- [46] Yuri Norstein interview, RBTH, 2016: https://www.rbth.com/longreads/animator_yuri_norshteyn/
+- [47] Mital, Smith, Hill, Henderson, *Cognitive Computation* 3, 2011: https://homepages.inf.ed.ac.uk/rhill2/pubs/Mital_(2011)_Clustering_of_gaze_during_dynamic_scene_viewing.pdf
+- [48] Smith and Henderson, "Edit Blindness", *Journal of Eye Movement Research* 2(2), 2008: https://bop.unibe.ch/JEMR/article/download/2264/3460/8488
+- [49] Loschky, Larson, Magliano, Smith, *PLoS ONE*, 2015: https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0142474
+- [54] Zacks, Speer, Swallow, Maley, *Frontiers in Human Neuroscience* 4:168, 2010: https://www.frontiersin.org/journals/human-neuroscience/articles/10.3389/fnhum.2010.00168/pdf
+- [55] Cutting and others, *Cognitive Research: Principles and Implications* 3:8, 2018: https://rd.springer.com/content/pdf/10.1186/s41235-018-0091-x.pdf
+- [56] Heider and Simmel, "An Experimental Study of Apparent Behavior", 1944: https://pdodds.w3.uvm.edu/research/papers/others/1944/heider1944a.pdf
+- [57] Scholl and Tremoulet, *Trends in Cognitive Sciences* 4(8), 2000: https://www.gwern.net/doc/philosophy/mind/2000-scholl.pdf
+- [58] Gao, Newman, Scholl, "The psychophysics of chasing", *Cognitive Psychology* 59, 2009: https://taogao.comm.ucla.edu/static/pdf/The%20psychophysics%20of%20chasing_Gao%20Newman%20Scholl_2009.pdf
+- [59] Thirkettle, Benton, Scott-Samuel, *Journal of Vision* 9(3):28, 2009: https://research-information.bris.ac.uk/ws/files/7207640/JoV.2009.pdf
+- [60] Schmidt and others, *Cognition* 251, 2024: https://jlupub.ub.uni-giessen.de/bitstreams/a2486f36-f68e-4971-8329-b299e07d43e7/download
+- [62] Glocker and others, *Ethology*, 2009 (repository page): https://repository.upenn.edu/cog_neuro_pubs/11
+- [64] Niki Lindroth von Bahr, Zippy Frames: https://zippyframes.com/interviews/niki-lindroth-von-bahr-interview
+- [65] Summer Allen, "The Science of Awe", 2018: https://ggsc.berkeley.edu/images/uploads/GGSC-JTF_White_Paper-Awe_FINAL.pdf?os=0 ; Monroy dissertation, 2022: https://escholarship.org/content/qt4gh6j92p/qt4gh6j92p.pdf
+- [66] Max Planck Society on Cheung and others, 2019: https://www.mpg.de/14119325/the-science-of-a-billboard-hit-song
+- [67] Rule of Six, University of Texas course wiki: https://wikis.utexas.edu/display/rtf318/Murch%27s+Rule+of+Six
+- [68] Chion's synchresis, USC Scalar: https://scalar.usc.edu/works/audiovisualities/synchresis ; FilmSound: https://filmsound.org/chion/sync.htm
+- [69] Walter Murch, "Dense Clarity – Clear Density", *Transom Review* 5(1), 2005: https://rompus-public.pages.dev/portfolio/dense_clarity_by_walter_murch.pdf
+- [70] AO, "The Rise and Fall of 'Mickey-Mousing'": https://animationobsessive.substack.com/p/hearing-what-you-see
+- [72] AO, on *The Hand*: https://animationobsessive.substack.com/p/revisiting-one-of-the-greatest-stop
+- [73] https://en.wikipedia.org/wiki/Rubber_hose_animation
+- [74] https://en.wikipedia.org/wiki/The_Dover_Boys_at_Pimento_University
+- [75] AO, "The Pressure That Made Miyazaki and Takahata": https://animationobsessive.substack.com/p/the-pressure-that-made-miyazaki-and
+- [76] Masaaki Yuasa interview, Wave Motion Cannon, 2016: https://wavemotioncannon.com/2016/04/06/interview-masaaki-yuasa/
+- [77] Terry Gilliam's 1974 lesson, Open Culture, 2020: https://www.openculture.com/2020/11/terry-gilliam-reveals-the-secrets-of-monty-python-animations-a-1974-how-to-guide.html
+- [78] Travis Knight interview, Den of Geek, 2016: https://www.denofgeek.com/movies/travis-knight-interview-kubo-coraline-laika
+- [79] https://en.wikipedia.org/wiki/Street_of_Crocodiles_(film)
+- [80] BFI, "Where to begin with Norman McLaren": https://www.bfi.org.uk/features/where-begin-norman-mclaren
+- [81] https://en.wikipedia.org/wiki/Clay_animation
+- [82] AO, "Paintings That Live" (Petrov): https://animationobsessive.substack.com/p/paintings-that-live
+- [83] https://en.wikipedia.org/wiki/Sand_animation
+- [84] NFB blog, pinscreen, 2018: https://blog.nfb.ca/blog/2018/07/25/animation-techniques-pinscreen/
+- [85] AO, Chinese ink-wash animation: https://animationobsessive.substack.com/p/animating-chinese-ink-wash-paintings
+- [86] *Film Comment* on Len Lye: https://www.filmcomment.com/rep-diary-len-lye-motion-sketch/
+- [87] Oskar Fischinger film notes, Center for Visual Music: https://www.centerforvisualmusic.org/Fischinger/OFFilmnotes.htm ; "Sounding Ornaments": https://www.oskarfischinger.org/Sounding.htm
+- [88] John Whitney, *Digital Harmony*, full text (searched, not read in full): https://archive.org/stream/DigitalHarmony_201611/Digital%20Harmony_djvu.txt
+- [89] https://en.wikipedia.org/wiki/Waking_Life
+- [90] Don Hertzfeldt interview, The Film Stage, 2015: https://thefilmstage.com/don-hertzfeldt-talks-world-of-tomorrow-the-state-of-animation-his-next-feature-and-more
+- [91] https://en.wikipedia.org/wiki/La_Jet%C3%A9e
+- [92] https://en.wikipedia.org/wiki/Kinetic_typography
+- [93] Jason Kottke on Saul Bass's strategy, 2019: https://kottke.org/19/06/i-want-to-make-beautiful-things-even-if-nobody-cares
+- [103] Animétudes, Mushi history part 4, 2023: https://animetudes.com/2023/05/15/mushi-4-mushi-gekiga/
+- [104] Tom Schroeder and Cristóbal León, "Ten Rules for Animating *The Wolf House*", Walker Art Center: https://www.walkerart.org/reader/ten-rules-animating-the-wolf-house-cristobal-leon-and-joaquin-cocina/
+- [105] Wikipedia, "Moustapha Alassane": https://en.wikipedia.org/wiki/Moustapha_Alassane ; "Bon Voyage Sim": https://en.wikipedia.org/wiki/Bon_Voyage_Sim
+- [106] Gitanjali Rao interview on *Bombay Rose*, Deadline via Yahoo: https://www.yahoo.com/news/bombay-rose-director-gitanjali-rao-172059348.html
+- [107] Alê Abreu interview, The Fader, 2016: https://www.thefader.com/2016/01/28/boy-and-the-world-ale-abreu-interview
+- [108] Alê Abreu interview, Format: https://www.format.com/magazine/features/illustration/ale-abreu-filmmaker-interview-boy-and-the-world
+- [109] Milton Knight on the Frenkel brothers, Cartoon Research, 2025: https://cartoonresearch.com/index.php/mish-mish-and-more-the-frenkel-brothers/
