@@ -1,0 +1,105 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html,body{margin:0;background:#e9e6df;font:13px system-ui,sans-serif;color:#222}</style>
+<script type="module">
+// Pictures of an actor for the agent: all sides with its joints, and motions as strips.
+import { createSet, loadMotion, THREE } from "/kit/actor.js";
+const page = Object.assign(document.createElement("canvas"), { id: "page" }), ink = page.getContext("2d");
+document.body.append(page);
+const label = (text, x, y, color = "#222", size = 13) => { ink.font = `${size}px system-ui`; ink.lineWidth = 3; ink.strokeStyle = "#ffffffcc"; ink.strokeText(text, x, y); ink.fillStyle = color; ink.fillText(text, x, y); };
+let set, w, h;
+async function start(width, height, url, options) {
+  w = width; h = height;
+  set = createSet({ width: w, height: h, background: "#e9e6df", fov: 24 });
+  set.canvas.style.display = "none";
+  return await set.actor(url, options);
+}
+/** The camera around a point. */
+const from = (degrees, distance, y, x = 0, z = 0, up = 0.12) => Object.assign(set.camera, { x: x + Math.sin((degrees * Math.PI) / 180) * distance, z: z + Math.cos((degrees * Math.PI) / 180) * distance, y: y + distance * up, toX: x, toY: y, toZ: z });
+window.look = {
+  /** Front, three-quarter, side, back; with the joints that motions use. */
+  async sides(url, options, joints) {
+    const a = await start(440, 620, url, options);
+    set.source.remember();
+    page.width = 440 * 4; page.height = 620;
+    const tall = Math.max(...["Head", "Hips"].map((j) => { try { return a.where(j)[1]; } catch { return 0; } }));
+    a.breath = 0; set.source.draw(0);
+    const box = new THREE.Box3().setFromObject(a.holder), size = Math.max(box.max.y - box.min.y, (box.max.x - box.min.x) * 1.35, (box.max.z - box.min.z) * 1.35), y = (box.max.y + box.min.y) / 2, x0 = (box.max.x + box.min.x) / 2, z0 = (box.max.z + box.min.z) / 2;
+    for (const [i, [name, degrees]] of [["front", 0], ["three-quarter", 40], ["side (its left)", 90], ["back", 180]].entries()) {
+      from(degrees, size * 2.7, y, x0, z0); set.source.draw(0);
+      ink.drawImage(set.canvas, i * w, 0);
+      if (i !== 1 && i !== 2) for (const [joint] of Object.entries(joints)) {
+        const [x, py] = a.page(joint); ink.fillStyle = "#d3203f"; ink.beginPath(); ink.arc(i * w + x, py, 4, 0, 7); ink.fill();
+        if (!i) { const arm = /Arm|Hand|Shoulder/.test(joint), n = ["Shoulder", "Arm", "ForeArm", "Hand"].indexOf(joint.replace(/Left|Right/, "")); label(joint.replace(/^(Left|Right)/, (s) => s[0] + " "), x + (arm ? -12 : 7 + (x < w / 2 - 2 ? -14 - joint.length * 5 : 0)), py + (arm ? 18 + (n % 2) * 13 : 4), "#8c1029", 11); }
+      }
+      label(name, i * w + 12, 22, "#222", 15);
+    }
+    return { height: +(box.max.y - box.min.y).toFixed(3), width: +(box.max.x - box.min.x).toFixed(3), human: a.human, bones: a.bones, top: +tall.toFixed(3) };
+  },
+  /** Models that have no skeleton yet, one row each: front, three-quarter, side, back. */
+  async models(rows) {
+    w = 330; h = 460; page.width = w * 4; page.height = h * rows.length;
+    for (const [row, { url, label: text }] of rows.entries()) {
+      set = createSet({ width: w, height: h, background: "#e9e6df", fov: 24 });
+      set.canvas.style.display = "none";
+      await set.model(url); const box = new THREE.Box3().setFromObject(set.scene.children.at(-1)), size = Math.max(box.max.y - box.min.y, (box.max.x - box.min.x) * 1.35, (box.max.z - box.min.z) * 1.35), at = box.getCenter(new THREE.Vector3());
+      set.source.remember();
+      for (const [i, degrees] of [0, 40, 90, 180].entries()) { from(degrees, size * 2.6, at.y, at.x, at.z); set.source.draw(0); ink.drawImage(set.canvas, i * w, row * h); }
+      label(text, 10, row * h + 22, "#111", 16);
+      set.renderer.dispose(); set.renderer.forceContextLoss();
+    }
+  },
+  /** Every motion is one row: poses at even times, and its way over the floor. */
+  async motions(url, options, names, count = 10) {
+    const a = await start(190, 280, url, options), map = 190;
+    set.source.remember();
+    page.width = w * count + map; page.height = h * names.length; ink.fillStyle = "#e9e6df"; ink.fillRect(0, 0, page.width, page.height);
+    const out = [];
+    for (const [row, name] of names.entries()) {
+      const { ms } = await a.act([{ motion: name, x: 0, z: 0 }]), motion = await loadMotion(name), way = [];
+      for (let i = 0; i <= 60; i++) { set.source.draw((ms * i) / 60); way.push(a.where("Hips")); }
+      const heads = a.where("Head")[1] * 1.12, tall = Math.max(heads, options.height ?? 1.7);
+      for (let i = 0; i < count; i++) {
+        const t = (ms * i) / (count - 1); set.source.draw(t);
+        const [x, , z] = a.where("Hips"); from(32, tall * 2.75, tall * 0.5, x, z); set.source.draw(t);
+        ink.drawImage(set.canvas, i * w, row * h);
+        label(`${(t / 1000).toFixed(1)} s`, i * w + 8, row * h + h - 10, "#555", 12);
+      }
+      const xs = way.map((p) => p[0]), zs = way.map((p) => p[2]), wide = Math.max(1, Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)), k = (map - 50) / wide, ox = w * count + map / 2 - ((Math.max(...xs) + Math.min(...xs)) / 2) * k, oy = row * h + h / 2 - ((Math.max(...zs) + Math.min(...zs)) / 2) * k;
+      ink.strokeStyle = "#2a6f97"; ink.lineWidth = 3; ink.beginPath(); way.forEach((p, i) => ink[i ? "lineTo" : "moveTo"](ox + p[0] * k, oy + p[2] * k)); ink.stroke();
+      ink.fillStyle = "#1c8a4a"; ink.beginPath(); ink.arc(ox + xs[0] * k, oy + zs[0] * k, 6, 0, 7); ink.fill();
+      label(`${wide.toFixed(1)} m, from above`, w * count + 10, row * h + h - 10, "#555", 12);
+      label(name, 8, row * h + 20, "#111", 15);
+      out.push({ name, ms: Math.round(ms), phrases: motion.phrases, from: way[0].map((v) => +v.toFixed(2)), to: way.at(-1).map((v) => +v.toFixed(2)) });
+    }
+    return out;
+  },
+  /** The head from the front, without perspective and without light, for drawing on it. Gives the box in the model's own units. */
+  async face(url, options, size = 1024) {
+    const a = await start(size, size, url, { ...options, look: "flat" });
+    set.source.remember(); a.breath = 0; a.face = null; set.source.draw(0);
+    const h = a.headPlace(); if (!h) throw new Error("This actor has no head that Studio knows. Name it in its .json: joints.Head.");
+    const tall = (h.top - h.rest[1]) * 1.2, side = Math.max(tall, options.side ?? 0), cx = h.rest[0], cy = h.top - side / 2 + tall * 0.06, k = h.unit;
+    // In the picture the head is moved as the whole body was.
+    const x = (cx + h.now[0] - h.rest[0]) * k, y = (cy + h.now[1] - h.rest[1] - h.ground) * k, camera = new THREE.OrthographicCamera((-side / 2) * k, (side / 2) * k, (side / 2) * k, (-side / 2) * k, 0.01, 100);
+    camera.position.set(x, y, 50); camera.lookAt(x, y, 0);
+    set.floor.shadow = 0; set.renderer.render(set.scene, camera);
+    page.width = page.height = size; ink.drawImage(set.canvas, 0, 0);
+    return { x: cx - side / 2, y: cy + side / 2, width: side, height: side, near: h.rest[2] };
+  },
+  /** All drawn faces on the actor, from the front and from the side. */
+  async faces(url, options, names) {
+    const a = await start(300, 340, url, options), all = [null, ...names];
+    set.source.remember(); a.breath = 0;
+    page.width = 300 * all.length; page.height = 680;
+    for (const [i, face] of all.entries()) for (const [row, degrees] of [0, 38].entries()) {
+      a.face = face; set.source.draw(0);
+      const [x, y, z] = a.where("Head"), h = a.headPlace(), tall = (h.top - h.rest[1]) * h.unit;
+      from(degrees, tall * 3.4, y + tall * 0.42, x, z, 0.03); set.source.draw(0);
+      ink.drawImage(set.canvas, i * 300, row * 340); if (!row) label(face ?? "as modelled", i * 300 + 8, 20, "#111", 14);
+    }
+  },
+};
+window.lookSet = () => set;
+window.ready = true;
+</script>

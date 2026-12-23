@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_TTS_CONFIG } from "@demohunter/sdk";
@@ -45,17 +45,32 @@ export function parseSize(value = "1920x1080"): { width: number; height: number 
 
 /** Copy the scene kit (motion.js, show.js, show.css) into scenes/kit/. No
  * symlinked folder on the way, and atomic writes replace a link committed at
- * a kit name instead of writing through it. */
-export async function installSceneKit(dir: string): Promise<string[]> {
+ * a kit name instead of writing through it.
+ *
+ * A project that has another version of a kit file keeps its whole kit:
+ * finished scenes were made with it, and files of two versions do not fit
+ * together. `refresh` replaces it. */
+export async function installSceneKit(
+  dir: string,
+  refresh = false,
+): Promise<{ files: string[]; kept: boolean }> {
   const target = await ensureRealFolders(dir, "scenes/kit");
   const source = path.join(here, "scene-kit");
   const names = (await readdir(source)).sort();
-  for (const name of names)
-    await atomicWrite(
-      path.join(target, name),
-      await readFile(path.join(source, name)),
-    );
-  return names.map((name) => `scenes/kit/${name}`);
+  const files = names.map((name) => `scenes/kit/${name}`);
+  const fresh = await Promise.all(
+    names.map((name) => readFile(path.join(source, name))),
+  );
+  if (!refresh)
+    for (const [i, file] of files.entries()) {
+      const info = await lstat(path.join(dir, file)).catch(() => undefined);
+      if (!info?.isFile()) continue;
+      const have = await readFile(path.join(dir, file));
+      if (!have.equals(fresh[i]!)) return { files: [], kept: true };
+    }
+  for (const [i, name] of names.entries())
+    await atomicWrite(path.join(target, name), fresh[i]!);
+  return { files, kept: false };
 }
 
 const escapeHtml = (value: string) =>
@@ -253,7 +268,7 @@ export async function createFilm(
     ]);
     await ensureFormat(projectDir, await ensureElementIndex(projectDir, false));
     const capture = await packCapture(projectDir);
-    const kit = await installSceneKit(projectDir);
+    const { files: kit } = await installSceneKit(projectDir);
     await writeFile(
       path.join(projectDir, "scenes/opening.html"),
       openingScene(title),

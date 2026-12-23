@@ -13,9 +13,11 @@ A mix is a set of relationships. Voice first, then the hero hits, then the music
 | `audio/score-<mood>.wav` | License-free score, mastered to about −16 LUFS. It is composed to the **current edited timeline length** and resolves on the tonic at the end. |
 | `audio/score-<mood>.cues.json` | `bpm`, `key`, `beats[]` (ms), `bars[]`, `strongCues[] {timeMs, kind}`, `sections[]`, `chords[]`, `resolveMs`, `sfxAnchorsMs{}`, `music.integratedLufs` |
 | `audio/sfx/<kind>.wav` | whoosh, whoosh-soft, pop, click, key, tick, riser, impact, chime, swell, glitch, drop |
-| `scenes/kit/motion.js` | The scene kit |
+| `scenes/kit/` | The scene kit |
 
 `strongCues[].kind` is one of `start | section | lift | drop | breakdown | cadence | resolve | end`.
+
+With `--hits ms,ms` the tempo and the start fit your big moments; the cues are film times and `startMs` says where the music clip starts.
 
 Re-run the kit **after** narration (`--fit`) and all retiming, and again whenever the total length changes. Otherwise the resolve lands in the wrong place. Re-check every beat lock after each kit run. A different `--seed` gives a different arrangement in the same mood.
 

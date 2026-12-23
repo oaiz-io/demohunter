@@ -29,6 +29,8 @@ export type ElementPatch = z.infer<typeof elementPatchSchema>;
 export {
   effectiveElementEdit,
   elementKey,
+  hexColor,
+  layerName,
   patchElement,
   type ElementEdit,
 } from "./element-edit-core.js";

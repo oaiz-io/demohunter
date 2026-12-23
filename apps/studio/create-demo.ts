@@ -138,7 +138,7 @@ export async function creationBrief(root: string, place: { name: string; branch?
     ...(skills.length
       ? [
           "",
-          `DemoHunter's skills are in this repository: ${skills.join(", ")}. Use them: demohunter (writing tours), demohunter-film (any film: the plan and the story first, then the look, motion, sound and words; product films, explainers, essays, data stories and shorts) and demohunter-replay (editing the captured demo). Follow demohunter-film when they ask for something more than a walkthrough.`,
+          `DemoHunter's skills are in this repository: ${skills.join(", ")}. Use them: demohunter (writing tours), demohunter-film (any film: the plan and the story first, then the look, motion, sound and words; product films, explainers, essays, data stories and shorts), demohunter-replay (editing the captured demo), and for finding and shaping a film: creative-directions, film-storytelling, animation-craft and anti-slop. Follow demohunter-film when they ask for something more than a walkthrough.`,
         ]
       : []),
     "",
@@ -166,12 +166,13 @@ export async function capturesInProgress(root: string, sinceMs: number): Promise
   return found;
 }
 
-/** DemoHunter's agent skills, as shipped with Studio: tours, product films
- * and editing a captured demo. */
+/** DemoHunter's agent skills, as shipped with Studio: tours, films, editing a
+ * captured demo, and the film craft skills that work with any tool. */
 const SKILLS = [
   { name: "demohunter", dir: path.resolve(here, "../../packages/cli/skills/demohunter") },
   { name: "demohunter-film", dir: path.resolve(here, "../../.agents/skills/demohunter-film") },
   { name: "demohunter-replay", dir: path.resolve(here, "../../.agents/skills/demohunter-replay") },
+  ...["creative-directions", "film-storytelling", "animation-craft", "anti-slop"].map((name) => ({ name, dir: path.resolve(here, "../../skills", name) })),
 ].filter((s) => existsSync(path.join(s.dir, "SKILL.md")));
 /** Where Claude Code and Codex find a repository's skills. */
 const SKILL_HOMES = [".claude/skills", ".agents/skills"];
@@ -231,7 +232,10 @@ export async function installSkills(root: string): Promise<string[]> {
           // to be committed and shared.
           const text = body.toString("utf8");
           const end = text.startsWith("---") ? text.indexOf("\n---", 3) + 4 : 0;
-          body = `${text.slice(0, end)}\n\n${MARK}\n> \`bun run studio\` works only inside the DemoHunter repository. From this repository, use the Studio CLI command DemoHunter Studio's New demo page gives you.\n${text.slice(end)}`;
+          const cli = text.includes("bun run studio")
+            ? "> `bun run studio` works only inside the DemoHunter repository. From this repository, use the Studio CLI command DemoHunter Studio's New demo page gives you.\n"
+            : "";
+          body = `${text.slice(0, end)}\n\n${MARK}\n${cli}${text.slice(end)}`;
         }
         if (!(await contained(`${rel}/${file}`))) continue;
         const out = path.join(target, file);

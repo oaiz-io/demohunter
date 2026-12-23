@@ -42,6 +42,8 @@ import {
   writeUnderScenes,
 } from "./workspace.js";
 import { readFormat } from "./format.js";
+import { numbers } from "./actor/glb.js";
+import { LAB_TOOLS, freshly, labRemove } from "./lab.js";
 
 const snapshot = {
   type: 2,
@@ -1271,3 +1273,96 @@ test("locks: future stamps, huge files and abandoned takeover locks", async () =
     await rm(root, { recursive: true, force: true });
   }
 }, 30000);
+
+test("a selection file that comes with a project cannot name files outside it", async () => {
+  const { root, dir } = await projectFixture();
+  try {
+    await writeFile(path.join(root, "secret.txt"), "key = FAKE-SECRET\n");
+    const workspace = await ReplayWorkspace.open(dir), up = path.relative(dir, path.join(root, "secret.txt"));
+    for (const scene of [up, `scenes/../${up}`, path.join(root, "secret.txt")]) {
+      await writeFile(path.join(dir, "selection.json"), JSON.stringify({ target: { scene, selector: 'stage-layer[data-layer="="]' }, label: "x", outputMs: 0 }));
+      const answer = JSON.stringify(await workspace.selection());
+      expect(answer).not.toContain("FAKE-SECRET");
+      expect(answer).toContain('"selection":null');
+    }
+    await writeFile(path.join(dir, "selection.json"), "{ not json");
+    expect(await workspace.selection()).toMatchObject({ selection: null });
+    for (const name of [up, "../x", "scenes/../../x", "/etc/hosts", "scenes//x", "./edits.json", "scenes\\..\\x"])
+      await expect(readProjectFile(dir, name)).rejects.toThrow("not a path inside the project");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lab tools never write through a link that waits in a project", async () => {
+  const { root, dir } = await projectFixture();
+  try {
+    const victim = path.join(root, "notes.txt"), out = path.join(dir, "picture.png");
+    await writeFile(victim, "mine");
+    await symlink(victim, out);
+    await freshly([out], async ([temp]) => writeFile(temp!, "drawn"));
+    expect(await readFile(victim, "utf8")).toBe("mine");
+    expect(await readFile(out, "utf8")).toBe("drawn");
+    expect((await lstat(out)).isSymbolicLink()).toBe(false);
+    // A tool that fails leaves nothing.
+    const left = path.join(dir, "other.png");
+    await expect(freshly([left], async () => { throw new Error("stopped"); })).rejects.toThrow("stopped");
+    expect(await lstat(left).catch(() => null)).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lab: a linked folder, or one that Studio did not make, is left alone", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "dh-lab-")), before = process.env.DEMOHUNTER_MODELS;
+  try {
+    const mine = path.join(root, "mine");
+    await mkdir(path.join(root, "models/lab"), { recursive: true });
+    await mkdir(mine);
+    await writeFile(path.join(mine, "keep.txt"), "keep");
+    process.env.DEMOHUNTER_MODELS = path.join(root, "models");
+    await symlink(mine, path.join(root, "models/lab/draw"));
+    await expect(labRemove("draw")).rejects.toThrow("not a link");
+    await mkdir(path.join(root, "models/lab/rig"));
+    await writeFile(path.join(root, "models/lab/rig/thesis.txt"), "keep");
+    await expect(labRemove("rig")).rejects.toThrow("not made by Studio");
+    expect(await readFile(path.join(root, "models/lab/rig/thesis.txt"), "utf8")).toBe("keep");
+    expect(await readFile(path.join(mine, "keep.txt"), "utf8")).toBe("keep");
+    // What Studio made goes away.
+    await writeFile(path.join(root, "models/lab/rig/demohunter-lab.txt"), "");
+    await labRemove("rig");
+    expect(await lstat(path.join(root, "models/lab/rig")).catch(() => null)).toBeNull();
+  } finally {
+    if (before === undefined) delete process.env.DEMOHUNTER_MODELS;
+    else process.env.DEMOHUNTER_MODELS = before;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lab: every package and every build tool has a hash", async () => {
+  for (const name of [...LAB_TOOLS, "build"]) {
+    const text = await readFile(path.join(import.meta.dirname, "lab", `${name}.txt`), "utf8");
+    const wanted = text.split("\n").filter((line) => /^[a-z0-9]/i.test(line));
+    expect(wanted.length).toBeGreaterThan(3);
+    for (const line of wanted) {
+      const at = text.indexOf(line), rest = text.slice(at + line.length).split("\n");
+      expect(line.endsWith("\\") && /--hash=sha256:[0-9a-f]{64}/.test(rest[1]!)).toBe(true);
+    }
+  }
+});
+
+test("a .glb whose counts ask for more than it has is refused", () => {
+  const glb = (accessor: object, view?: object) => ({ json: { asset: { version: "2.0" }, accessors: [accessor], bufferViews: view ? [view] : [] } as never, bin: Buffer.alloc(24) });
+  const vec = { bufferView: 0, componentType: 5126, count: 2, type: "VEC3" };
+  expect([...numbers(glb(vec, { buffer: 0, byteLength: 24 }), 0)]).toEqual([0, 0, 0, 0, 0, 0]);
+  for (const [accessor, view] of [
+    [{ ...vec, count: 3 }, { buffer: 0, byteLength: 24 }],
+    [vec, { buffer: 0, byteLength: 24, byteStride: 4 }],
+    [vec, { buffer: 0, byteLength: 24, byteOffset: -4 }],
+    [vec, undefined],
+    [{ ...vec, bufferView: undefined, count: 4e9 }, undefined],
+    [{ ...vec, count: -1 }, { buffer: 0, byteLength: 24 }],
+    [{ ...vec, componentType: 1 }, { buffer: 0, byteLength: 24 }],
+  ] as [object, object | undefined][])
+    expect(() => numbers(glb(accessor, view), 0)).toThrow("damaged");
+});

@@ -159,6 +159,8 @@ npx demohunter add-skill --target claude
 
 Targets are `claude`, `codex`, or `both`. If you omit `--target`, DemoHunter installs the skill for both agents.
 
+For films, there are four more skills (creative directions, storytelling, animation, anti-slop). See [Skills for great films](../README.md#skills-for-great-films).
+
 ## Repo examples
 
 The `examples/` directory contains two runnable consumer apps you can use as a reference:

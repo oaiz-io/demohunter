@@ -9,12 +9,15 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createReadStream, rmSync } from "node:fs";
 import path from "node:path";
 import { cpus } from "node:os";
 import { createHash } from "node:crypto";
-import { openReplayRenderer } from "./render.js";
+import { lostConnection, openReplayRenderer } from "./render.js";
+import { FFMPEG, ffmpegError } from "./shot.js";
 import {
   audioIsCurrent,
+  clipStart,
   outputToSource,
   sceneAt,
   musicGain,
@@ -25,6 +28,7 @@ import {
 import { readFormat } from "./format.js";
 import { exportFrames } from "./timeline-math.js";
 import { safeFile, writeJson } from "./storage.js";
+import { childEnv } from "./shot.js";
 export async function exportReplay(
   dir: string,
   out: string,
@@ -36,6 +40,12 @@ export async function exportReplay(
     lufs?: number;
     /** x264 quality (lower is better): 18 default, 14–16 for publishing. */
     crf?: number;
+    /** Motion blur: pictures averaged per frame (0 = off, 8–16 is smooth). */
+    motionBlur?: number;
+    /** Part of the frame time the shutter is open: 0.5 is a 180° shutter. */
+    shutter?: number;
+    /** Also write master.mov: ProRes 422 HQ, 10-bit, 24-bit sound, from lossless pictures. */
+    master?: boolean;
     /** Parallel render workers (browsers); default depends on CPU count. */
     workers?: number;
     onProgress?: (message: string) => void;
@@ -47,9 +57,17 @@ export async function exportReplay(
     throw new Error("Loudness must be between -30 and -9 LUFS.");
   if (!Number.isInteger(crf) || crf < 0 || crf > 40)
     throw new Error("CRF must be an integer from 0 to 40.");
+  const samples = options.motionBlur ?? 0;
+  if (!Number.isInteger(samples) || samples < 0 || samples > 64)
+    throw new Error("Motion blur must be a whole number of samples from 0 to 64.");
+  const shutter = options.shutter ?? 0.5;
+  if (!Number.isFinite(shutter) || shutter <= 0 || shutter > 1)
+    throw new Error("Shutter must be above 0 and at most 1 (0.5 is a 180° shutter).");
   const fps = options.fps ?? 24;
   if (!Number.isInteger(fps) || fps < 1 || fps > 60)
     throw new Error("FPS must be an integer from 1 to 60.");
+  if (options.workers !== undefined && !(Number.isInteger(options.workers) && options.workers >= 1 && options.workers <= 32))
+    throw new Error("--workers is a whole number from 1 to 32.");
   // Fail before rendering anything when ffmpeg is missing.
   await run(["-hide_banner", "-version"]);
   const destination = path.resolve(out);
@@ -74,6 +92,9 @@ export async function exportReplay(
     throw error;
   }
   let published = false;
+  // Also when the process is stopped in the middle.
+  const tidy = () => rmSync(stage, { recursive: true, force: true });
+  process.once("exit", tidy);
   try {
     const { bundle } = renderer,
       durationMs = totalDuration(bundle.edits),
@@ -221,6 +242,9 @@ export async function exportReplay(
     // frames are ~2.5× cheaper to capture than PNG; quality is set high
     // enough that x264 sees no difference.
     const video = path.join(stage, "silent.mp4");
+    const master = path.join(stage, "silent.mov");
+    /** The master of a part lies beside its video. */
+    const beside = (file: string) => file.replace(/\.mp4$/, ".mov");
     const workers = Math.max(
       1,
       Math.min(
@@ -229,6 +253,8 @@ export async function exportReplay(
       ),
     );
     const quality = crf < 18 ? 95 : 90;
+    const blur = Math.max(1, samples);
+    const cuts = bundle.edits.clips.map((c) => clipStart(bundle.edits, c.id)!);
     const videoCodec = [
       "-c:v",
       "libx264",
@@ -239,13 +265,14 @@ export async function exportReplay(
     ];
     // Every extra browser is tracked from the moment it starts opening, so
     // one that is still starting when another worker fails is closed too.
+    const problems: string[] = [];
     const extra: Promise<Awaited<ReturnType<typeof openReplayRenderer>>>[] = [];
     let done = 0,
       failed: unknown;
     const progress = setInterval(
       () =>
         options.onProgress?.(
-          `Rendering ${Math.floor(done / fps)}s / ${Math.ceil(duration)}s${workers > 1 ? ` (${workers} workers)` : ""}`,
+          `Rendering ${Math.floor(Math.min(done, frames) / fps)}s / ${Math.ceil(duration)}s${workers > 1 ? ` (${workers} workers)` : ""}`,
         ),
       1000,
     );
@@ -265,15 +292,27 @@ export async function exportReplay(
         while (next < chunks.length) {
           const index = next++;
           const [first, last] = chunks[index]!;
-          parts[index] = await encodeRange(
-            r,
-            first!,
-            last!,
-            path.join(stage, `part-${String(index).padStart(4, "0")}.mp4`),
-          ).catch((error) => {
-            failed ??= error;
-            throw error;
-          });
+          const file = path.join(
+            stage,
+            `part-${String(index).padStart(4, "0")}.mp4`,
+          );
+          const before = done;
+          parts[index] = await encodeRange(r, first!, last!, file)
+            .catch(async (error) => {
+              // A lost connection to a browser or to ffmpeg says nothing about
+              // the film: do this part again, once, in a new browser.
+              if (failed || !lostConnection(error)) throw error;
+              if (workers === 1) done = before;
+              options.onProgress?.("A renderer stopped; starting it again");
+              const again = openReplayRenderer(dir, bundle.revision);
+              extra.push(again);
+              r = await again;
+              return encodeRange(r, first!, last!, file);
+            })
+            .catch((error) => {
+              failed ??= error;
+              throw error;
+            });
         }
       };
       // Each extra browser joins the queue as soon as it is up.
@@ -286,13 +325,13 @@ export async function exportReplay(
           await work(await opening);
         }),
       ]);
-      if (parts.length === 1) await rename(parts[0]!, video);
-      else {
-        const list = path.join(stage, "parts.txt");
+      const join = async (files: string[], to: string) => {
+        if (files.length === 1) return rename(files[0]!, to);
+        const list = `${to}.txt`;
         // concat-list syntax: a quote inside a name is written '\''.
         await writeFile(
           list,
-          parts.map((p) => `file '${p.replaceAll("'", "'\\''")}'`).join("\n"),
+          files.map((p) => `file '${p.replaceAll("'", "'\\''")}'`).join("\n"),
         );
         await run([
           "-hide_banner",
@@ -310,13 +349,28 @@ export async function exportReplay(
           "copy",
           "-movflags",
           "+faststart",
-          video,
+          to,
         ]);
-        await Promise.all([...parts, list].map((p) => rm(p)));
-      }
+        await Promise.all([...files, list].map((p) => rm(p)));
+      };
+      await join(parts, video);
+      if (options.master) await join(parts.map(beside), master);
     } finally {
       clearInterval(progress);
-      await Promise.all(extra.map((r) => r.then((x) => x.close(), () => {})));
+      await Promise.all(
+        extra.map((r) =>
+          r.then(
+            (x) => {
+              // An error late in the film happens only in the browser that
+              // drew that part.
+              for (const problem of x.problems)
+                if (!problems.includes(problem)) problems.push(problem);
+              return x.close();
+            },
+            () => {},
+          ),
+        ),
+      );
     }
     /** Whether nothing on screen can change between two output times. */
     function still(a: number, b: number): boolean {
@@ -350,27 +404,49 @@ export async function exportReplay(
           "-f",
           "image2pipe",
           "-vcodec",
-          "mjpeg",
+          options.master ? "png" : "mjpeg",
           "-framerate",
-          String(fps),
+          String(fps * blur),
           "-i",
           "pipe:0",
           "-an",
           ...videoCodec,
           "-vf",
-          "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+          videoFilter(blur, fps, options.master),
           "-pix_fmt",
           "yuv420p",
+          ...BT709,
           "-y",
           file,
+          ...(options.master
+            ? [
+                "-an",
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "hq",
+                "-vendor",
+                "apl0",
+                "-vf",
+                videoFilter(blur, fps, true, "yuv422p10le"),
+                "-pix_fmt",
+                "yuv422p10le",
+                ...BT709,
+                "-y",
+                beside(file),
+              ]
+            : []),
         ],
-        { stdio: ["pipe", "ignore", "pipe"] },
+        { stdio: ["pipe", "ignore", "pipe"], env: childEnv() },
       );
       let errorText = "";
       encoder.stderr.on("data", (d) => {
         errorText = (errorText + d.toString()).slice(-4000);
       });
-      encoder.stdin.on("error", () => {});
+      // ffmpeg's own message is better, but without one this must not pass: the
+      // part would silently miss frames.
+      let writeError: Error | undefined;
+      encoder.stdin.on("error", (error) => (writeError ??= error));
       const completed = new Promise<void>((resolve, reject) => {
         encoder.once("error", (e) => reject(ffmpegError(e)));
         encoder.once("close", (code) =>
@@ -385,24 +461,32 @@ export async function exportReplay(
         for (let i = first; i < last; i++) {
           if (failed) throw failed;
           if ((i - first) % fps === 0) await r.checkRevision();
-          const time = Math.min(durationMs, (i * 1000) / fps);
-          // Held frames with nothing animating are identical: reuse them.
-          const bytes =
-            previous && still(time - 1000 / fps, time)
-              ? previous
-              : await r.frame(time, { format: "jpeg", quality });
-          previous = bytes;
-          if (!encoder.stdin.write(bytes))
-            await Promise.race([
-              once(encoder.stdin, "drain"),
-              completed.then(() => {
-                throw new Error("Encoder closed early");
-              }),
-            ]);
+          for (const time of shutterTimes(
+            Math.min(durationMs, (i * 1000) / fps),
+            { samples: blur, shutterMs: (1000 / fps) * shutter, cuts, durationMs },
+          )) {
+            // Held frames with nothing animating are identical: reuse them.
+            const bytes =
+              previous && still(time - 1000 / fps, time)
+                ? previous
+                : await r.frame(
+                    time,
+                    options.master ? { format: "png", quick: true } : { format: "jpeg", quality },
+                  );
+            previous = bytes;
+            if (!encoder.stdin.write(bytes))
+              await Promise.race([
+                once(encoder.stdin, "drain"),
+                completed.then(() => {
+                  throw new Error("Encoder closed early");
+                }),
+              ]);
+          }
           done++;
         }
         encoder.stdin.end();
         await completed;
+        if (writeError) throw writeError;
         return file;
       } catch (error) {
         encoder.kill("SIGTERM");
@@ -439,9 +523,36 @@ export async function exportReplay(
         "+faststart",
         path.join(stage, "video.mp4"),
       ]);
+      if (options.master) {
+        await run([
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-i",
+          master,
+          ...input,
+          "-filter_complex",
+          `[1:a]${limiter}aresample=${RATE},apad[mix]`,
+          "-map",
+          "0:v",
+          "-map",
+          "[mix]",
+          "-c:v",
+          "copy",
+          "-c:a",
+          "pcm_s24le",
+          "-t",
+          String(duration),
+          path.join(stage, "master.mov"),
+        ]);
+        await rm(master);
+      }
       await rm(video);
       await rm(raw);
-    } else await rename(video, path.join(stage, "video.mp4"));
+    } else {
+      await rename(video, path.join(stage, "video.mp4"));
+      if (options.master) await rename(master, path.join(stage, "master.mov"));
+    }
     const cues = bundle.narration.segments.flatMap((s) => {
       const start = narrationStart(bundle.edits, s);
       if (start === undefined) return [];
@@ -468,16 +579,24 @@ export async function exportReplay(
     );
     await writeJson(path.join(stage, "captions.json"), cues);
     const files = await Promise.all(
-      ["video.mp4", "captions.vtt", "captions.json"].map(async (file) => {
-        const bytes = await readFile(path.join(stage, file));
-        return {
-          path: file,
-          bytes: bytes.length,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-        };
+      ["video.mp4", "captions.vtt", "captions.json", ...(options.master ? ["master.mov"] : [])].map(async (file) => {
+        // A master can be many GB: read it in pieces.
+        const hash = createHash("sha256");
+        let bytes = 0;
+        for await (const piece of createReadStream(path.join(stage, file))) {
+          hash.update(piece);
+          bytes += piece.length;
+        }
+        return { path: file, bytes, sha256: hash.digest("hex") };
       }),
     );
     await renderer.checkRevision();
+    for (const problem of renderer.problems)
+      if (!problems.includes(problem)) problems.push(problem);
+    if (problems.some((p) => p.includes("dropped this page's WebGL context")))
+      throw new Error("The browser dropped a 3D picture during the export, so frames are missing. Close heavy programs and export again, or use --workers 1.");
+    for (const problem of problems)
+      options.onProgress?.(`Warning: a scene script failed. ${problem}`);
     const identity = await readFormat(dir);
     const manifest = {
       format: "demohunter.studio.export",
@@ -493,16 +612,23 @@ export async function exportReplay(
       },
       title: bundle.project.title,
       fps,
+      ...(samples > 1 ? { motionBlur: { samples, shutter } } : {}),
       durationMs: Math.round(duration * 1000),
       omittedAudio: missing.map((s) => s.id),
+      // What a scene page reported: its picture can be wrong or empty.
+      ...(problems.length ? { problems } : {}),
       files,
     };
     await writeJson(path.join(stage, "manifest.json"), manifest);
     await rename(stage, destination);
     published = true;
-    return { directory: destination, ...manifest };
+    return {
+      directory: destination,
+      ...manifest,
+    };
   } finally {
     await renderer.close();
+    process.off("exit", tidy);
     if (!published) await rm(stage, { recursive: true, force: true });
   }
 }
@@ -522,15 +648,68 @@ export function stamp(ms: number) {
   return `${pad(Math.floor(total / 3600000))}:${pad(Math.floor(total / 60000) % 60)}:${pad(Math.floor(total / 1000) % 60)}.${pad(total % 1000, 3)}`;
 }
 const RATE = 48000;
-/** ffmpeg from PATH, or FFMPEG_PATH. */
-const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
-/** A missing ffmpeg says what to do instead of "spawn ffmpeg ENOENT". */
-function ffmpegError(error: NodeJS.ErrnoException): Error {
-  return error.code === "ENOENT"
-    ? new Error(
-        "Export needs ffmpeg. Install it (macOS: `brew install ffmpeg`) or set FFMPEG_PATH, then export again.",
-      )
-    : error;
+/** What every player assumes for HD video; untagged files shift in colour. */
+const BT709 = [
+  "-color_range",
+  "tv",
+  "-colorspace",
+  "bt709",
+  "-color_primaries",
+  "bt709",
+  "-color_trc",
+  "bt709",
+];
+/** Browser pictures → BT.709 video, averaging `samples` pictures per frame in
+ * linear light, as an open shutter does. JPEG is full-range BT.601; PNG is RGB. */
+export function videoFilter(
+  samples: number,
+  fps: number,
+  png = false,
+  pixels = "yuv420p",
+): string {
+  const from = png ? "" : "in_color_matrix=bt601:in_range=pc";
+  const lut = (power: string) =>
+    ["r", "g", "b"]
+      .map((c) => `${c}='65535*pow(val/65535,${power})'`)
+      .join(":");
+  return [
+    ...(samples > 1
+      ? [
+          ...(from ? [`scale=${from}`] : []),
+          "format=gbrp16le",
+          `lutrgb=${lut("2.2")}`,
+          `tmix=frames=${samples}`,
+          `select='eq(mod(n,${samples}),${samples - 1})'`,
+          `lutrgb=${lut("1/2.2")}`,
+          `setpts=N/(${fps}*TB)`,
+          `fps=${fps}`,
+        ]
+      : []),
+    `scale=${samples > 1 || !from ? "" : `${from}:`}out_color_matrix=bt709:out_range=tv`,
+    `format=${pixels}`,
+    "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709",
+    "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+  ].join(",");
+}
+/** The times one frame's pictures are taken: spread over the open shutter,
+ * never past a cut (that would show both shots at once) or the end. */
+export function shutterTimes(
+  frameMs: number,
+  options: {
+    samples: number;
+    shutterMs: number;
+    cuts: number[];
+    durationMs: number;
+  },
+): number[] {
+  if (options.samples <= 1) return [frameMs];
+  const end = Math.min(
+    options.durationMs,
+    ...options.cuts.filter((cut) => cut > frameMs + 1e-6).map((cut) => cut - 0.01),
+  );
+  return Array.from({ length: options.samples }, (_, k) =>
+    Math.min(end, frameMs + (options.shutterMs * k) / options.samples),
+  );
 }
 /** About one render browser per four cores, at most four. */
 function defaultWorkers(): number {
@@ -541,6 +720,7 @@ async function run(args: string[], keepLog = false): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
     const child = spawn(FFMPEG, args, {
       stdio: ["ignore", "ignore", "pipe"],
+      env: childEnv(),
     });
     let text = "";
     child.stderr.on(
@@ -575,7 +755,7 @@ async function decode(file: string): Promise<Float32Array> {
         String(RATE),
         "pipe:1",
       ],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe"], env: childEnv() },
     );
     const chunks: Buffer[] = [];
     let text = "";

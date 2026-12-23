@@ -1,0 +1,22 @@
+{
+  "name": "demohunter",
+  "owner": { "name": "OAIZ AB" },
+  "metadata": {
+    "description": "Skills for finding, telling and animating great films with an AI agent."
+  },
+  "plugins": [
+    {
+      "name": "film-craft",
+      "description": "Creative directions, film storytelling, animation craft and anti-slop. For any video or animation tool.",
+      "source": "./skills",
+      "strict": false,
+      "license": "MIT",
+      "skills": [
+        "./creative-directions",
+        "./film-storytelling",
+        "./animation-craft",
+        "./anti-slop"
+      ]
+    }
+  ]
+}

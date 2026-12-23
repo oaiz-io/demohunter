@@ -11,7 +11,9 @@ import {
   rename,
   rm,
 } from "node:fs/promises";
-import { renderKit } from "./sound/score.js";
+import { fitTempo, renderKit, writeWav } from "./sound/score.js";
+import { SPACES } from "./sound/dsp.js";
+import { NATURE_KINDS, natureHelp, parseForce, renderNature, type NatureKind } from "./sound/nature.js";
 import { liftElement } from "./lift.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +22,8 @@ import { loadAuthoredModule } from "../../packages/cli/src/utils/load-authored-m
 import { captureReplay } from "./capture.js";
 import { createDemo } from "./demo.js";
 import { regenerateNarration } from "./narration.js";
-import { ensureRealFolders, loadBundle } from "./storage.js";
-import { totalDuration, audioIsCurrent } from "./model.js";
+import { ensureRealFolders, loadBundle, readProjectFile } from "./storage.js";
+import { totalDuration, audioIsCurrent, sceneSelectionSchema, selectionSchema } from "./model.js";
 import type { DemoHunterTour } from "@demohunter/sdk";
 import { runReplayMcp } from "./mcp.js";
 import { restrictFolder } from "./trust.js";
@@ -30,6 +32,11 @@ import { ReplayWorkspace } from "./workspace.js";
 import { createInvoiceDemo } from "./invoice-demo.js";
 import { createFilm, installSceneKit } from "./film.js";
 import { writeSheets } from "./sheet.js";
+import { renderShot } from "./shot.js";
+import { measureFilm } from "./measure.js";
+import { imageCommand, imageHelp } from "./image/picture.js";
+import { madeCommand, madeHelp } from "./sound/made.js";
+import { actorCommand, actorHelp, labCommand, labHelp, motionCommand, motionHelp } from "./actor/command.js";
 
 const help = `DemoHunter Studio — local-first demo workspace
 
@@ -44,19 +51,45 @@ bun run studio demo [--sample invoices|fractions] [--project <new-dir>]
 bun run studio narrate <project-dir> [--fit] [--cache-dir <dir>]
 bun run studio inspect <project-dir>
 bun run studio pack <project-dir>            Bundle a v1 capture; keep edits and media
-bun run studio kit <project-dir> [--mood calm|bright|cinematic] [--seed 1]
+bun run studio kit <project-dir> [--mood calm|bright|cinematic] [--seed 1] [--hits ms,ms [--list]] [--refresh-kit]
     Add the scene kit (scenes/kit/: motion.js, show.js, show.css) and a license-free
     score with matching sound effects (audio/score-<mood>.wav, audio/sfx/).
+    --hits: output times of the film's big moments; the tempo and the start are chosen
+    so that bars land there. Prints startMs for the music and how far off each is.
+    A scene kit of another version stays; --refresh-kit replaces it.
+    --list: only print the best fit of every mood, write nothing.
+${natureHelp}
+${madeHelp}
 bun run studio lift <project-dir> --at <output-ms> (--ref <element-ref> | --selector <css>) --name <name>
     Copy a recorded element, as it looks then, into scenes/lifts/<name>.html
     so a scene can pick it up from the page and animate it.
-bun run studio sheet <project-dir> [--at <ms,ms,…> | --every <ms> | --cuts] [--phone]
+bun run studio sheet <project-dir> [--at <ms,ms,…> | --every <ms> | --cuts] [--phone | --full]
     [--output <new-dir>]   Contact sheets (JPEG) of the edited film: by default
     a tile a few frames into and in the middle of every clip and overlay.
     --cuts: a strip of frames across every seam. --phone: frames 360 px wide.
+    --at … --full: each frame at the film's full size in its own file, to judge
+    cut edges, seams and type.
     Prints JSON with the sheet files and each tile's time, clip and position.
+bun run studio measure <project-dir> [--from <ms>] [--to <ms>] [--every <ms>]
+    [--track <name,name>] [--against <motion.json>]   Motion in numbers: each stage
+    layer and each element with an id: path, speed, rests, rotation, size; the
+    camera; where the picture is still or jumps. Writes a picture of the paths.
+    --against: what changed since an earlier measurement.
+${imageHelp}
+${actorHelp}
+${motionHelp}
+${labHelp}
+bun run studio shot <project-dir> <script.py> [--name <name>] [--duration <ms>]
+    [--fps 24] [--size <WxH>] [--alpha] [--draft] [--still <frame>] [--again]
+    Render a Blender script to scenes/shots/<name>.webm, which a scene plays
+    exactly. Uses your own Blender (BLENDER_PATH). --still: one frame to look at.
+    --draft: half size, few samples. Finished frames are kept and reused.
 bun run studio export <project-dir> --output <new-directory> [--fps 24] [--strict-audio]
     [--lufs -16] [--crf 18] [--workers 4]   (YouTube: --fps 30 --lufs -14 --crf 16)
+    [--master]                         Also write master.mov (ProRes 422 HQ,
+                                       10-bit) for an edit suite or a grade
+    [--motion-blur 8] [--shutter 0.5]   Average that many pictures per frame;
+    each one costs a full render, so use it for the final export.
 bun run studio list [workspace-directory]    JSON library discovery for agents/CI
 bun run studio mcp [workspace-directory]     Agent-facing stdio MCP server; edits
     the demo open in Studio (or one passed as \`project\`). A project directory
@@ -71,6 +104,8 @@ Saved demos can be exported without the source application.`;
 const commands = new Set([
   "new",
   "sheet",
+  "measure",
+  "shot",
   "capture",
   "pack",
   "demo",
@@ -82,7 +117,12 @@ const commands = new Set([
   "resolve",
   "contract",
   "kit",
+  "sound",
   "lift",
+  "image",
+  "actor",
+  "motion",
+  "lab",
 ]);
 
 /** Bun 1.2 fails to spawn browsers with Playwright's pipes, which breaks
@@ -96,12 +136,30 @@ export function checkBun(version = (globalThis as { Bun?: { version: string } })
     );
 }
 
+/** The part of the help about one command. */
+export function helpOf(command: string): string | undefined {
+  const starts = [...help.matchAll(/^bun run studio (\S+)/gm)];
+  const parts = starts.flatMap((m, i) => (m[1] === command ? [help.slice(m.index, starts[i + 1]?.index).trimEnd()] : []));
+  return parts.length ? parts.join("\n") : undefined;
+}
+
 export async function main(args: string[]): Promise<void> {
   if (args[0] === "--help" || args[0] === "help") {
     console.log(help);
     return;
   }
+  if (args.includes("--help")) {
+    console.log(args[0] === "image" ? imageHelp : (helpOf(args[0]!) ?? help));
+    return;
+  }
   checkBun();
+  // These read their own arguments (image: repeated --box, --point and --outline).
+  const made = args[0] === "sound" && ["make", "voice", "mouth", "listen"].includes(args[2] ?? "");
+  const own = made ? madeCommand : { image: imageCommand, actor: actorCommand, motion: motionCommand, lab: labCommand }[args[0] ?? ""];
+  if (own) {
+    console.log(JSON.stringify(await own(args.slice(1), (message) => console.error(message)), null, 2));
+    return;
+  }
   // Anything that is not a command opens Studio: `bun run studio [workspace]`.
   const [command, ...rest] = commands.has(args[0] ?? "")
     ? args
@@ -110,7 +168,7 @@ export async function main(args: string[]): Promise<void> {
   const flags = new Map<string, string>();
   for (let i = 0; i < rest.length; i++) {
     const value = rest[i]!;
-    if (["--fit", "--strict-audio", "--restricted", "--cuts", "--phone"].includes(value)) {
+    if (["--fit", "--strict-audio", "--master", "--restricted", "--cuts", "--phone", "--full", "--alpha", "--draft", "--again", "--list", "--refresh-kit"].includes(value)) {
       flags.set(value.slice(2), "true");
       continue;
     }
@@ -129,6 +187,8 @@ export async function main(args: string[]): Promise<void> {
           "--lufs",
           "--crf",
           "--workers",
+          "--motion-blur",
+          "--shutter",
           "--at",
           "--ref",
           "--selector",
@@ -136,6 +196,17 @@ export async function main(args: string[]): Promise<void> {
           "--title",
           "--size",
           "--every",
+          "--from",
+          "--to",
+          "--track",
+          "--against",
+          "--duration",
+          "--still",
+          "--seconds",
+          "--hits",
+          "--force",
+          "--rate",
+          "--pitch",
         ].includes(value) ||
         !rest[i + 1] ||
         rest[i + 1]!.startsWith("--")
@@ -144,6 +215,11 @@ export async function main(args: string[]): Promise<void> {
       flags.set(value.slice(2), rest[++i]!);
     } else positions.push(value);
   }
+  // Playwright closes its browsers on SIGTERM but lets the process live, and an
+  // export would then open new ones: stop at once. "studio" closes on its own.
+  if (command !== "studio")
+    for (const signal of ["SIGTERM", "SIGHUP"] as const)
+      process.once(signal, () => process.exit(signal === "SIGTERM" ? 143 : 129));
   const port = Number(flags.get("port") ?? 4310);
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error("Port must be an integer from 0 to 65535.");
@@ -221,7 +297,7 @@ export async function main(args: string[]): Promise<void> {
     await runReplayMcp(positions[0] ?? process.cwd());
     return;
   }
-  if (!positions[0] || positions.length > (command === "resolve" ? 2 : 1))
+  if (!positions[0] || positions.length > (["resolve", "shot", "sound"].includes(command!) ? 2 : 1))
     throw new Error(help);
   const target = path.resolve(positions[0]);
   if (command === "pack") {
@@ -252,13 +328,56 @@ export async function main(args: string[]): Promise<void> {
     );
     return;
   }
+  const number = (value: string) => {
+    const n = Number(value.trim());
+    if (!value.trim() || !Number.isFinite(n))
+      throw new Error(`Not a number of milliseconds: ${value}`);
+    return n;
+  };
+  if (command === "shot") {
+    if (!positions[1]) throw new Error(help);
+    const n = (name: string) =>
+      flags.has(name) ? number(flags.get(name)!) : undefined;
+    console.log(
+      JSON.stringify(
+        await renderShot(target, positions[1], {
+          name: flags.get("name"),
+          durationMs: n("duration"),
+          fps: n("fps"),
+          size: flags.get("size"),
+          alpha: flags.has("alpha"),
+          draft: flags.has("draft"),
+          still: n("still"),
+          again: flags.has("again"),
+          onProgress: (message) => console.error(message),
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "measure") {
+    const ms = (name: string) =>
+      flags.has(name) ? number(flags.get(name)!) : undefined;
+    console.log(
+      JSON.stringify(
+        await measureFilm(target, {
+          from: ms("from"),
+          to: ms("to"),
+          every: ms("every"),
+          track: flags.get("track")?.split(",").filter(Boolean),
+          against: flags.get("against"),
+        }),
+        null,
+        1,
+      )
+        // Pairs of numbers on one line: shorter to read.
+        .replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]/g, "[$1, $2]"),
+    );
+    return;
+  }
   if (command === "sheet") {
-    const number = (value: string) => {
-      const n = Number(value.trim());
-      if (!value.trim() || !Number.isFinite(n))
-        throw new Error(`Not a number of milliseconds: ${value}`);
-      return n;
-    };
     console.log(
       JSON.stringify(
         await writeSheets(target, {
@@ -266,6 +385,7 @@ export async function main(args: string[]): Promise<void> {
           every: flags.has("every") ? number(flags.get("every")!) : undefined,
           cuts: flags.has("cuts"),
           phone: flags.has("phone"),
+          full: flags.has("full"),
           output: flags.get("output"),
         }),
         null,
@@ -312,6 +432,11 @@ export async function main(args: string[]): Promise<void> {
             strictAudio: flags.has("strict-audio"),
             lufs: flags.has("lufs") ? Number(flags.get("lufs")) : undefined,
             crf: flags.has("crf") ? Number(flags.get("crf")) : undefined,
+            motionBlur: flags.has("motion-blur")
+              ? Number(flags.get("motion-blur"))
+              : undefined,
+            master: flags.has("master"),
+            shutter: flags.has("shutter") ? Number(flags.get("shutter")) : undefined,
             workers: flags.has("workers")
               ? Number(flags.get("workers"))
               : undefined,
@@ -355,16 +480,31 @@ export async function main(args: string[]): Promise<void> {
     if (!["calm", "bright", "cinematic"].includes(mood))
       throw new Error("Choose --mood calm, bright or cinematic.");
     const seed = Number(flags.get("seed") ?? 1);
+    if (flags.has("list")) {
+      if (!flags.has("hits")) throw new Error("--list compares how the moods fit: give --hits too.");
+      const hits = flags.get("hits")!.split(",").map(Number), endingMs = Math.round(totalDuration(bundle.edits));
+      const fits = (["calm", "bright", "cinematic"] as const).map((mood) => {
+        const fit = fitTempo({ hits, endingMs, mood });
+        return { mood, bpm: fit.bpm, startMs: fit.startMs, worstOffMs: Math.max(...fit.landings.map((l) => Math.abs(l.offMs))), offMs: fit.landings.map((l) => l.offMs) };
+      });
+      console.log(JSON.stringify({ hits, fits: fits.sort((a, b) => a.worstOffMs - b.worstOffMs) }, null, 2));
+      return;
+    }
     // The whole kit: motion.js (timing) and show.js/show.css (proven moves).
-    await installSceneKit(target);
+    const scripts = await installSceneKit(target, flags.has("refresh-kit"));
 
     // Music resolves on the tonic at the end of the edited timeline.
     const total = Math.round(totalDuration(bundle.edits));
+    const fitted = flags.has("hits")
+      ? fitTempo({ hits: flags.get("hits")!.split(",").map(Number), endingMs: total, mood: mood as "calm" })
+      : undefined;
     const work = await mkdtemp(path.join(target, ".kit-"));
     try {
       const kit = await renderKit(work, {
-        durationMs: total + 1500,
-        endingMs: total,
+        bpm: fitted?.bpm,
+        startMs: fitted?.startMs,
+        durationMs: total - (fitted?.startMs ?? 0) + 1500,
+        endingMs: total - (fitted?.startMs ?? 0),
         mood: mood as "calm",
         seed,
       });
@@ -391,8 +531,13 @@ export async function main(args: string[]): Promise<void> {
               (n) => `audio/sfx/${n}`,
             ),
             kit: "scenes/kit/motion.js",
+            ...(scripts.kept && {
+              kitNote:
+                "scenes/kit/ is another version than this Studio's and was not changed, so finished scenes stay the same. To replace it: --refresh-kit, then look at every scene again.",
+            }),
             key: kit.key,
             bpm: kit.bpm,
+            ...(fitted && { startMs: fitted.startMs, landings: fitted.landings }),
           },
           null,
           2,
@@ -403,13 +548,47 @@ export async function main(args: string[]): Promise<void> {
     }
     return;
   }
+  if (command === "sound") {
+    await loadBundle(target);
+    const kind = positions[1] as NatureKind | undefined;
+    if (!kind || !NATURE_KINDS.includes(kind) || positions.length > 2) throw new Error(natureHelp);
+    const name = flags.get("name") ?? kind;
+    if (!/^[a-z0-9][a-z0-9-]{0,60}$/i.test(name)) throw new Error("--name uses letters, digits and dashes.");
+    const number = (flag: string) => {
+      const value = flags.get(flag);
+      if (value === undefined) return undefined;
+      if (!Number.isFinite(Number(value))) throw new Error(`--${flag} needs a number.`);
+      return Number(value);
+    };
+    const mood = flags.get("mood") ?? "calm";
+    const space = { calm: SPACES.plate, bright: SPACES.room, cinematic: SPACES.hall }[mood as "calm"];
+    if (!space) throw new Error("Choose --mood calm, bright or cinematic.");
+    const sound = renderNature(kind, {
+      seconds: number("seconds"),
+      force: flags.has("force") ? parseForce(flags.get("force")!) : undefined,
+      rate: number("rate"),
+      pitch: number("pitch"),
+      seed: number("seed"),
+      space,
+    });
+    await ensureRealFolders(target, "audio/world");
+    const src = `audio/world/${name}.wav`;
+    const work = await mkdtemp(path.join(target, ".kit-"));
+    try {
+      await writeWav(path.join(work, "sound.wav"), sound);
+      await rename(path.join(work, "sound.wav"), path.join(target, src));
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+    console.log(JSON.stringify({ src, durationMs: Math.round((1000 * sound.pcm[0].length) / sound.sampleRate), anchorMs: sound.anchorMs }, null, 2));
+    return;
+  }
   if (command === "inspect") {
     const bundle = await loadBundle(target);
     let selection: unknown = null;
     try {
-      selection = JSON.parse(
-        await readFile(path.join(target, "selection.json"), "utf8"),
-      );
+      const saved = JSON.parse(await readProjectFile(target, "selection.json"));
+      selection = sceneSelectionSchema.safeParse(saved).data ?? selectionSchema.safeParse(saved).data ?? null;
     } catch {
       /* No element selected yet. */
     }

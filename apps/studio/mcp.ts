@@ -322,7 +322,7 @@ export function createReplayMcp(
   );
   tool(
     "get_selection",
-    "Read the element the user selected, its stable reference, captured HTML location, overrides, comments and current preview context.",
+    "Read what the user selected: a recorded element (stable reference, captured HTML location) or an element or drawn layer of a scene page (target, file, lines that name it), with its overrides, comments and current preview context.",
     z.object({}),
     (_input, t) => t.workspace.selection(),
   );
@@ -421,6 +421,7 @@ export function createReplayMcp(
             durationMs: result.durationMs,
             size: result.size,
             tile: result.tile,
+            ...(result.problems ? { problems: result.problems } : {}),
             sheets: result.sheets.length,
             tiles: result.tiles,
           }),
@@ -550,7 +551,7 @@ export function createReplayMcp(
   );
   tool(
     "apply_element_edit",
-    "Apply/reset persistent text, CSS, visibility or position/scale overrides. Use elementRef for recorded elements, or target with scene and selector for HTML scenes. Preserves the captured events and authored HTML.",
+    "Apply/reset persistent text, CSS, visibility or position/scale overrides. Use elementRef for recorded elements, or target with scene and selector for HTML scenes. A layer that a scene draws with kit/stage.js is stage-layer[data-layer=\"name\"]: move, scale, rotate (style.rotate \"5deg\"), opacity, hidden, text, color (#rrggbb or rgb()) and font-size work, and style --layer-bend (0..4, 1 as authored), --layer-delay (ms), --layer-above / --layer-below (another layer's name). Preserves the captured events and authored HTML.",
     z
       .object({
         expectedRevision: revision,
@@ -809,6 +810,9 @@ export function createReplayMcp(
     z.object({
       expectedRevision: revision,
       elementRef: ref.optional(),
+      target: targetSchema
+        .optional()
+        .describe("Instead of elementRef: { scene, selector } of a scene page."),
       timeMs: time,
       body: z.string().min(1),
       author: z.string().optional(),

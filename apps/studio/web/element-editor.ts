@@ -1,12 +1,14 @@
 import type { ReplayBundle, Target } from "../model.js";
 import {
   effectiveElementEdit,
+  hexColor,
   elementKey,
   patchElement,
   type ElementPatch,
   type ElementEdit,
 } from "../element-edit-core.js";
 import { isTextField } from "./element-overrides.js";
+import { LAYER_TAG, layerSelector, stageOf } from "./scenes.js";
 export type Editable = { target: Target; label: string };
 type Draft = {
   target: Target;
@@ -60,6 +62,10 @@ type Hooks = {
   textLayers: () => Document[];
 };
 const defaults = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+/** A layer that the scene kit's stage draws (its invisible stand-in). */
+const isLayer = (node: Element | undefined): node is HTMLElement =>
+  node?.localName === LAYER_TAG;
+const degrees = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
 export class ElementEditor {
   selected?: Editable;
   private drafts = new Map<string, Draft>();
@@ -81,6 +87,9 @@ export class ElementEditor {
     scaleX: number;
     scaleY: number;
     transform: typeof defaults;
+    turn: number;
+    /** Page px → the target's own px. */
+    unit: [number, number, number, number];
     patch: ElementPatch;
     mode: string;
     changed: boolean;
@@ -92,6 +101,9 @@ export class ElementEditor {
   private marks: HTMLDivElement;
   private guarded = new WeakSet<Document>();
   private guardUntil = 0;
+  private hoverMark: HTMLDivElement;
+  /** What the pointer is over in a scene page. */
+  hover?: Editable;
   /** Pointer over the canvas, for the edited-text markers. */
   pointer?: { x: number; y: number };
   constructor(
@@ -102,16 +114,21 @@ export class ElementEditor {
       <div class="direct-scroll"><p id="element-empty" class="hint">Click an element in the preview, or choose one below.</p>
       <p class="direct-tip">Double-click text on the canvas to rewrite it.</p>
       <form id="element-form" hidden><p id="element-name" class="mono"></p>
-      <label class="direct-field">Text<textarea id="element-text" rows="3" spellcheck="false"></textarea></label>
+      <label class="direct-field" data-on="dom words">Text<textarea id="element-text" rows="3" spellcheck="false"></textarea></label>
       <p id="element-text-warning" class="direct-warning" role="status" hidden></p>
-      <div class="direct-grid"><label>Text color<div class="direct-color"><input id="element-color-picker" type="color" aria-label="Pick text color"><input id="element-color" aria-label="Text color" placeholder="CSS color"></div></label>
-      <label>Background<div class="direct-color"><input id="element-background-picker" type="color" aria-label="Pick background color"><input id="element-background" aria-label="Background color" placeholder="transparent"></div></label></div>
-      <div class="direct-grid"><label>Font size<input id="element-font-size" aria-label="Font size" type="number" min="1" max="1000" step="1"></label><label>Opacity (%)<input id="element-opacity" aria-label="Opacity" type="number" min="0" max="100" step="1"></label>
+      <div class="direct-grid"><label data-on="dom words line"><span id="element-color-label">Text color</span><div class="direct-color"><input id="element-color-picker" type="color" aria-label="Pick text color"><input id="element-color" aria-label="Text color" placeholder="CSS color"></div></label>
+      <label data-on="dom">Background<div class="direct-color"><input id="element-background-picker" type="color" aria-label="Pick background color"><input id="element-background" aria-label="Background color" placeholder="transparent"></div></label></div>
+      <div class="direct-grid"><label data-on="dom words">Font size<input id="element-font-size" aria-label="Font size" type="number" min="1" max="1000" step="1"></label><label>Opacity (%)<input id="element-opacity" aria-label="Opacity" type="number" min="0" max="100" step="1"></label>
       <label>Move X<input id="element-x" aria-label="Move X" type="number" min="-100000" max="100000" step="1"></label><label>Move Y<input id="element-y" aria-label="Move Y" type="number" min="-100000" max="100000" step="1"></label>
       <label>Scale X (%)<input id="element-scale-x" aria-label="Scale X" type="number" min="5" max="2000" step="1"></label><label>Scale Y (%)<input id="element-scale-y" aria-label="Scale Y" type="number" min="5" max="2000" step="1"></label>
-      <label>Width (px)<input id="element-width" aria-label="Element width" type="number" min="1" max="20000"></label><label>Height (px)<input id="element-height" aria-label="Element height" type="number" min="1" max="20000"></label></div>
+      <label>Rotation (°)<input id="element-rotate" aria-label="Rotation" type="number" min="-3600" max="3600" step="1"></label>
+      <label data-on="layer">Delay (ms)<input id="element-delay" aria-label="Delay" type="number" min="-60000" max="60000" step="50" title="Later (+) or earlier (-) than the scene moves it"></label>
+      <label data-on="bends">Bend (%)<input id="element-bend" aria-label="Bend" type="number" min="0" max="400" step="5" title="How much the picture bends: 100 is as authored, 0 is stiff"></label>
+      <label data-on="dom">Width (px)<input id="element-width" aria-label="Element width" type="number" min="1" max="20000"></label><label data-on="dom">Height (px)<input id="element-height" aria-label="Element height" type="number" min="1" max="20000"></label></div>
+      <div class="direct-actions" data-on="layer"><button type="button" id="element-forward">Bring forward</button><button type="button" id="element-back">Send back</button></div>
       <div class="direct-actions"><button type="button" id="element-hide">Hide</button><button type="button" id="element-remove">Remove</button><button type="button" id="element-reset">Reset edits</button></div>
-      <p class="hint">Drag to move. Drag a corner to resize. Hold Shift to keep proportions. Edits apply wherever this element appears.</p>
+      <p class="hint" data-on="dom">Drag to move. Drag a corner to resize. Hold Shift to keep proportions. Edits apply wherever this element appears.</p>
+      <p class="hint" data-on="layer">Drag to move, a corner to resize (Shift: free), the round handle to turn. Option-click selects what is behind. The scene keeps its motion; your edit lies on top, for the whole scene.</p>
       <div id="element-conflict" class="direct-conflict" hidden><p id="element-conflict-message" role="alert"></p><button type="button" id="element-keep">Apply my changes</button><button type="button" id="element-discard">Use saved version</button></div></form>
       <details class="direct-elements" open><summary>Elements <span id="direct-element-count"></span></summary><input id="direct-element-search" aria-label="Search editable elements" placeholder="Find or restore an element…"><div id="direct-elements-list"></div></details></div>`;
     this.outline = document.createElement("div");
@@ -126,6 +143,12 @@ export class ElementEditor {
       handle.tabIndex = -1;
       this.outline.append(handle);
     }
+    const turn = document.createElement("button");
+    turn.className = "direct-handle turn";
+    turn.dataset.corner = "turn";
+    turn.setAttribute("aria-label", "Turn");
+    turn.tabIndex = -1;
+    this.outline.append(turn);
     this.outline.setAttribute("aria-label", "Drag selected element");
     this.outline.tabIndex = 0;
     this.ring = document.createElement("div");
@@ -137,9 +160,12 @@ export class ElementEditor {
     this.status.hidden = true;
     this.marks = document.createElement("div");
     this.marks.className = "text-edit-marks";
+    this.hoverMark = document.createElement("div");
+    this.hoverMark.className = "direct-hover";
+    this.hoverMark.hidden = true;
     document
       .querySelector("#canvas-wrap")!
-      .append(this.outline, this.marks, this.ring, this.status);
+      .append(this.hoverMark, this.outline, this.marks, this.ring, this.status);
     // Clicking anywhere outside the inline editor saves it.
     document.addEventListener(
       "pointerdown",
@@ -174,7 +200,7 @@ export class ElementEditor {
           value && !CSS.supports("color", value) ? "Enter a valid color." : "",
         );
         if (input.validity.valid)
-          this.patch({ style: { [property]: value || null } });
+          this.patch({ style: { [property]: this.colour(value) || null } });
       };
       this.field<HTMLInputElement>(`element-${id}-picker`).oninput = (e) => {
         const value = (e.target as HTMLInputElement).value;
@@ -206,6 +232,24 @@ export class ElementEditor {
         if (input.validity.valid && input.value !== "")
           this.patch({ transform: { [key]: input.valueAsNumber * factor } });
       };
+    // Clearing the field, or the authored value, takes the setting away.
+    for (const [id, property, write] of [
+      ["rotate", "rotate", (n: number) => (n ? `${n}deg` : null)],
+      ["delay", "--layer-delay", (n: number) => (n ? String(n) : null)],
+      ["bend", "--layer-bend", (n: number) => (n === 100 ? null : String(n / 100))],
+    ] as const)
+      this.field<HTMLInputElement>(`element-${id}`).oninput = (e) => {
+        const input = e.target as HTMLInputElement;
+        if (input.validity.valid)
+          this.patch({
+            style: { [property]: input.value === "" ? null : write(input.valueAsNumber) },
+          });
+      };
+    for (const [id, way] of [
+      ["forward", 1],
+      ["back", -1],
+    ] as const)
+      this.field(`element-${id}`).onclick = () => this.restack(way);
     this.field("element-hide").onclick = () => {
       const edit = this.currentEdit();
       this.patch(
@@ -299,6 +343,41 @@ export class ElementEditor {
             },
           });
         }
+      },
+      true,
+    );
+  }
+  /** The stage takes #rrggbb; people also type names. */
+  private colour(value: string): string {
+    if (!value || !isLayer(this.node())) return value;
+    const probe = document.createElement("i");
+    probe.style.color = value;
+    document.body.append(probe);
+    const hex = hexColor(getComputedStyle(probe).color);
+    probe.remove();
+    return hex ?? value;
+  }
+  private node(): Element | undefined {
+    return this.selected && this.hooks.resolve(this.selected.target);
+  }
+  /** Put a layer over (or under) the next one that it touches. */
+  private restack(way: 1 | -1): void {
+    const node = this.node();
+    if (!isLayer(node)) return;
+    const next = stageOf(this.hooks.frame(node))?.neighbour(node.dataset.layer!, way);
+    if (!next) return;
+    // An older order the other way round would win or hide this one.
+    const beside = { ...this.selected!.target, selector: layerSelector(next) },
+      had = effectiveElementEdit(this.edits(), beside)?.style ?? {};
+    const old = ["--layer-above", "--layer-below"].filter((k) => had[k] === node.dataset.layer);
+    if (old.length)
+      this.patchTarget(beside, { style: Object.fromEntries(old.map((k) => [k, null])) }, true);
+    this.patch(
+      {
+        style: {
+          "--layer-above": way > 0 ? next : null,
+          "--layer-below": way < 0 ? next : null,
+        },
       },
       true,
     );
@@ -405,6 +484,30 @@ export class ElementEditor {
     if (this.drafts.size)
       throw new Error("Resolve element edit changes before continuing.");
   }
+  /** Our own save replaced `from`: what waits builds on the new revision. */
+  private landed(from: string, to: string): void {
+    for (const pending of this.drafts.values())
+      if (pending.revision === from) pending.revision = to;
+    this.lastSave = { from, to };
+    // A Tab-chained editor opened before this save landed has the old
+    // base revision; without this its own save would report a conflict.
+    if (this.inline?.revision === from) this.inline.revision = to;
+  }
+  /** Another editor of this page saves in the same queue, so that one
+   * person's quick edits never conflict with each other. */
+  alongside(save: (revision: string) => Promise<{ revision: string }>): Promise<void> {
+    const run = this.queue.then(async () => {
+      const from = this.hooks.bundle().revision;
+      try {
+        this.landed(from, (await save(from)).revision);
+      } finally {
+        await this.hooks.reload();
+        this.lastSave = undefined;
+      }
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
   private flush(key: string): Promise<void> {
     this.queue = this.queue
       .then(async () => {
@@ -421,14 +524,7 @@ export class ElementEditor {
             "/api/element-edit",
             { revision, target: draft.target, patch },
           );
-          for (const pending of this.drafts.values())
-            if (pending.revision === revision)
-              pending.revision = result.revision;
-          this.lastSave = { from: revision, to: result.revision };
-          // A Tab-chained editor opened before this save landed has the old
-          // base revision; without this its own save would report a conflict.
-          if (this.inline?.revision === revision)
-            this.inline.revision = result.revision;
+          this.landed(revision, result.revision);
           if (draft.version === version) this.drafts.delete(key);
           await this.hooks.reload();
           // The bundle is current again and is the source of truth.
@@ -485,7 +581,7 @@ export class ElementEditor {
     const warning =
       selected && this.inline?.key === key
         ? this.inline.warning
-        : selected && node && this.currentEdit()?.text !== undefined
+        : selected && node && !isLayer(node) && this.currentEdit()?.text !== undefined
           ? overflowWarning(node)
           : "";
     if (this.field("element-text-warning").textContent !== warning) {
@@ -501,14 +597,43 @@ export class ElementEditor {
     ) {
       const style = node.ownerDocument.defaultView!.getComputedStyle(node),
         edit = this.currentEdit(),
-        t = edit?.transform ?? defaults;
+        t = edit?.transform ?? defaults,
+        layer = isLayer(node) ? node : undefined;
+      const on = new Set(
+        layer
+          ? [
+              "layer",
+              ...(layer.dataset.kind === "text" ? ["words"] : []),
+              ...(layer.dataset.kind === "line" ? ["line"] : []),
+              ...(layer.dataset.bends !== undefined ? ["bends"] : []),
+            ]
+          : ["dom"],
+      );
+      for (const part of this.root.querySelectorAll<HTMLElement>("[data-on]"))
+        part.hidden = !part.dataset.on!.split(" ").some((k) => on.has(k));
+      this.field("element-color-label").textContent = on.has("line")
+        ? "Color"
+        : "Text color";
+      const color = layer
+        ? (hexColor(edit?.style?.color) ?? layer.dataset.color ?? "")
+        : style.color;
       this.field("element-name").textContent = selected.label;
       const values: Record<string, string> = {
         text: edit?.text ?? this.sourceText(node),
-        color: style.color,
+        color,
         background: style.backgroundColor,
-        "font-size": String(parseFloat(style.fontSize) || 16),
-        opacity: String(Math.round(Number(style.opacity) * 100)),
+        "font-size": String(
+          parseFloat(layer?.dataset.size ?? style.fontSize) || 16,
+        ),
+        // A layer's own opacity can change all the time; this is on top.
+        opacity: String(
+          Math.round(
+            Number(layer ? (edit?.style?.opacity ?? 1) : style.opacity) * 100,
+          ),
+        ),
+        rotate: String(Math.round(degrees(edit?.style?.rotate) * 10) / 10),
+        delay: String(Number.parseFloat(edit?.style?.["--layer-delay"] ?? "0") || 0),
+        bend: String(Math.round(Number(edit?.style?.["--layer-bend"] ?? 1) * 100)),
         x: String(t.x),
         y: String(t.y),
         "scale-x": String(Math.round(t.scaleX * 100)),
@@ -530,9 +655,13 @@ export class ElementEditor {
           field.value = value;
       }
       for (const [id, value] of [
-        ["color", style.color],
+        ["color", color],
         ["background", style.backgroundColor],
       ]) {
+        if (/^#[0-9a-f]{6}$/i.test(value!)) {
+          this.field<HTMLInputElement>(`element-${id}-picker`).value = value!;
+          continue;
+        }
         const rgb = value!.match(/[\d.]+/g);
         if (rgb && rgb.length >= 3)
           this.field<HTMLInputElement>(`element-${id}-picker`).value =
@@ -622,11 +751,43 @@ export class ElementEditor {
       scaleY,
     };
   }
-  draw(enabled: boolean): void {
+  /** Name what a click would select in a scene page. */
+  private drawHover(enabled: boolean): void {
+    const hover = enabled && !this.inline && !this.gesture ? this.hover : undefined;
+    const node =
+      hover &&
+      (!this.selected || elementKey(this.selected.target) !== elementKey(hover.target))
+        ? this.hooks.resolve(hover.target)
+        : undefined;
+    const screen = node && this.screenRect(node);
+    this.hoverMark.hidden = !screen;
+    if (!screen) return;
+    const wrap = document.querySelector("#canvas-wrap")!.getBoundingClientRect(),
+      stage = document.querySelector("#viewport")!.getBoundingClientRect(),
+      b = screen.box;
+    const left = Math.max(b.left, stage.left),
+      top = Math.max(b.top, stage.top);
+    Object.assign(this.hoverMark.style, {
+      left: `${left - wrap.left}px`,
+      top: `${top - wrap.top}px`,
+      width: `${Math.max(0, Math.min(b.right, stage.right) - left)}px`,
+      height: `${Math.max(0, Math.min(b.bottom, stage.bottom) - top)}px`,
+    });
+    this.hoverMark.dataset.label = hover!.label;
+    this.hoverMark.classList.toggle("low", top - stage.top < 22);
+  }
+  /** `marks`: outline what is selected and what a click would select, also
+   * while another panel is open. `enabled`: edit it too. */
+  draw(enabled: boolean, marks = enabled): void {
     this.refresh();
     this.placeInline();
+    this.drawHover(marks);
     this.drawMarks(enabled && !this.inline && !!this.pointer);
-    const rect = enabled && !this.inline && this.rect();
+    const rect =
+      (enabled || (marks && !!this.selected?.target.scene)) &&
+      !this.inline &&
+      this.rect();
+    this.outline.classList.toggle("quiet", !enabled);
     this.outline.hidden = !rect;
     if (!rect) return;
     const canvas = document
@@ -649,8 +810,13 @@ export class ElementEditor {
     if (!rect || !this.selected || event.button !== 0 || this.root.hidden)
       return;
     const canvas = document.querySelector<HTMLElement>("#select-layer")!;
-    const d = this.draft();
+    const d = this.draft(),
+      node = this.node();
     this.gesture = {
+      turn: degrees(this.currentEdit()?.style?.rotate),
+      unit: isLayer(node)
+        ? (stageOf(this.hooks.frame(node))?.unit(node.dataset.layer!) ?? [1, 0, 0, 1])
+        : [1, 0, 0, 1],
       pointer: event.pointerId,
       key: elementKey(this.selected.target),
       target: this.selected.target,
@@ -679,12 +845,33 @@ export class ElementEditor {
     if (!g.changed && Math.hypot(dx, dy) < 3) return;
     g.changed = true;
     let t = { ...g.transform };
-    if (g.mode === "move") {
-      t.x += dx / g.scaleX;
-      t.y += dy / g.scaleY;
-    } else {
+    // Whole numbers are easier to read, and to repeat, in the panel.
+    const shift = (px: number, py: number) => {
+      const x = px / g.scaleX,
+        y = py / g.scaleY;
+      t.x = Math.round((t.x + g.unit[0] * x + g.unit[1] * y) * 10) / 10;
+      t.y = Math.round((t.y + g.unit[2] * x + g.unit[3] * y) * 10) / 10;
+    };
+    if (g.mode === "turn") {
+      const cx = g.box.left + g.box.width / 2,
+        cy = g.box.top + g.box.height / 2;
+      const angle = (x: number, y: number) =>
+        (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
+      let turn =
+        g.turn + angle(event.clientX, event.clientY) - angle(g.startX, g.startY);
+      turn = event.shiftKey ? Math.round(turn / 15) * 15 : Math.round(turn * 2) / 2;
+      turn = ((((turn + 180) % 360) + 360) % 360) - 180;
+      this.patchTarget(g.target, {
+        style: { rotate: turn ? `${turn}deg` : null },
+      });
+      event.preventDefault();
+      return;
+    }
+    if (g.mode === "move") shift(dx, dy);
+    else {
       const west = g.mode.includes("w"),
         north = g.mode.includes("n");
+      const node = this.hooks.resolve(g.target);
       let rx = Math.max(
           0.05 / g.transform.scaleX,
           1 + (dx * (west ? -1 : 1)) / g.box.width,
@@ -693,7 +880,16 @@ export class ElementEditor {
           0.05 / g.transform.scaleY,
           1 + (dy * (north ? -1 : 1)) / g.box.height,
         );
-      if (event.shiftKey) rx = ry = Math.max(rx, ry);
+      // A drawn picture keeps its shape unless asked; a box does not. What is
+      // turned always does: its sides are not the sides of the outline.
+      if (g.turn || event.shiftKey !== isLayer(node)) {
+        const w = g.box.width * (west ? -1 : 1),
+          h = g.box.height * (north ? -1 : 1);
+        rx = ry = Math.max(
+          0.05 / Math.min(g.transform.scaleX, g.transform.scaleY),
+          1 + (dx * w + dy * h) / (w * w + h * h),
+        );
+      }
       t.scaleX = Math.min(20, g.transform.scaleX * rx);
       t.scaleY = Math.min(20, g.transform.scaleY * ry);
       // CSS scales around the authored origin. Correct the translation so the
@@ -703,8 +899,10 @@ export class ElementEditor {
       if (next) {
         const anchorX = west ? g.box.right : g.box.left,
           anchorY = north ? g.box.bottom : g.box.top;
-        t.x += (anchorX - (west ? next.box.right : next.box.left)) / g.scaleX;
-        t.y += (anchorY - (north ? next.box.bottom : next.box.top)) / g.scaleY;
+        shift(
+          anchorX - (west ? next.box.right : next.box.left),
+          anchorY - (north ? next.box.bottom : next.box.top),
+        );
       }
     }
     this.patchTarget(g.target, { transform: t });
@@ -746,7 +944,9 @@ export class ElementEditor {
    * document coordinates) in place. Returns false when there is no text.
    */
   editText(node: Element, point?: { x: number; y: number }): boolean {
-    let owner = textOwner(node, point),
+    // A layer has its own words or none; what is around it is not its text.
+    if (isLayer(node) && !ownsText(node)) return false;
+    let owner = isLayer(node) ? node : textOwner(node, point),
       entry: Editable | undefined;
     while (owner && !["HTML", "BODY"].includes(owner.tagName)) {
       entry = this.hooks.editableOf(owner);
@@ -1056,7 +1256,8 @@ export class ElementEditor {
       metrics.overflowY > base.overflowY + 1 ||
       (metrics.clipped && !base.clipped)
         ? "Text overflows its box and may be cut off."
-        : metrics.width > base.width + 1 || metrics.height > base.height + 1
+        : !isLayer(node) &&
+            (metrics.width > base.width + 1 || metrics.height > base.height + 1)
           ? "Text is larger than the original box. Nearby layout may shift."
           : "";
     const screen = this.screenRect(field);
@@ -1157,6 +1358,7 @@ export class ElementEditor {
 
 /** Deterministic selector for a scene's authored DOM, independent of edited text/style. */
 export function sceneSelector(node: Element): string {
+  if (isLayer(node)) return layerSelector(node.dataset.layer!);
   if (
     node.id &&
     node.ownerDocument.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1
@@ -1174,6 +1376,19 @@ export function sceneSelector(node: Element): string {
     node = node.parentElement;
   }
   return `html > ${parts.join(" > ")}`;
+}
+
+/** A scene page's element as Studio names and saves it. */
+export function sceneEntry(src: string, node: Element): Editable {
+  // Code inside the page is not its text.
+  const words = (n: Node): string => ["SCRIPT", "STYLE", "STAGE-LAYERS"].includes(n.nodeName) ? "" : n.nodeType === 3 ? n.nodeValue! : [...n.childNodes].map(words).join("");
+  const text = words(node).trim().replace(/\s+/g, " ");
+  return {
+    target: { scene: src, selector: sceneSelector(node) },
+    label: isLayer(node)
+      ? `${node.dataset.kind} · ${(node.dataset.kind === "text" && text) || node.dataset.layer}`.slice(0, 80)
+      : `${node.localName} · ${(text || node.id || src).slice(0, 70)}`,
+  };
 }
 
 const typography = [

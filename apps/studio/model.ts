@@ -141,6 +141,8 @@ export const audioSchema = z
           .object({
             id,
             src: relativePath,
+            /** What it is, for people: the timeline shows it. */
+            title: z.string().max(300).optional(),
             startMs: ms.default(0),
             endMs: ms.optional(),
             offsetMs: ms.default(0),
@@ -159,6 +161,7 @@ export const audioSchema = z
           .object({
             id,
             src: relativePath,
+            title: z.string().max(300).optional(),
             atMs: ms,
             volume: volume.default(0.7),
           })
@@ -171,7 +174,7 @@ export const targetSchema = z
   .object({
     ref: id.optional(),
     nodeId: z.number().int().positive().optional(),
-    selector: z.string().min(1).optional(),
+    selector: z.string().min(1).max(4000).optional(),
     documentId: z.number().int().positive().optional(),
     scene: relativePath
       .refine((p) => p.startsWith("scenes/"), "Use a scene file under scenes/.")
@@ -187,6 +190,28 @@ export const targetSchema = z
     (t) => !t.scene || (!!t.selector && t.documentId === undefined),
     "Scene targets need a selector, without a recording document ID.",
   );
+/** What the person selected in Studio (selection.json). */
+export const selectionSchema = z
+  .object({
+    nodeId: z.number().int().positive(),
+    documentId: z.number().int().positive().optional(),
+    elementRef: z.string().optional(),
+    tag: z.string(),
+    selector: z.string(),
+    text: z.string(),
+    attributes: z.record(z.string(), z.string()),
+    sourceMs: z.number().finite().nonnegative(),
+    outputMs: z.number().finite().nonnegative(),
+  })
+  .strict();
+/** An element of a scene page: there is no recorded node behind it. */
+export const sceneSelectionSchema = z
+  .object({
+    target: targetSchema.refine((t) => !!t.scene, "Give a scene target."),
+    label: z.string().max(300),
+    outputMs: z.number().finite().nonnegative(),
+  })
+  .strict();
 export const elementTransformSchema = z
   .object({
     x: z.number().finite().min(-100000).max(100000).default(0),
@@ -328,6 +353,10 @@ export const commentsSchema = z
         .object({
           id,
           elementRef: id.optional(),
+          /** An element, or a drawn layer, of a scene page. */
+          target: targetSchema
+            .refine((t) => !!t.scene, "Give a scene target, or an elementRef.")
+            .optional(),
           timeMs: ms,
           body: z.string().trim().min(1).max(10000),
           author: z.string().trim().min(1).max(100),

@@ -21,6 +21,8 @@ export type SheetOptions = {
   cuts?: boolean;
   /** Each frame 360 px wide, shown 1:1, as on a phone. */
   phone?: boolean;
+  /** One frame per file at the film's full size, to judge edges and type. */
+  full?: boolean;
 };
 export type SheetTile = {
   /** Output time of the frame (ms). */
@@ -47,6 +49,8 @@ export const CUT_OFFSETS = [-200, -100, -33, 33, 100, 200];
 /** "A few frames in" (3 frames at 30 fps), so a tile is not a blank fade-in. */
 const START_IN_MS = 100;
 const MAX_TILES = 600;
+/** Full frames are for a few exact moments, not for the whole film. */
+const MAX_FULL = 40;
 const MAX_PER_SHEET = 30;
 const SHEET_WIDTH = 1980;
 const GAP = 12;
@@ -76,6 +80,10 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
 /** The tiles a sheet run renders, in order. Pure: exported for tests. */
 export function planSheet(bundle: ReplayBundle, options: SheetOptions = {}) {
   const { clips, overlays, total } = spans(bundle);
+  if (options.full && (options.phone || options.cuts || !options.at))
+    throw new Error("--full shows exact moments: use it with --at, without --phone or --cuts.");
+  if (options.full && options.at!.length > MAX_FULL)
+    throw new Error(`--full takes at most ${MAX_FULL} times.`);
   const modes = [options.at !== undefined, options.every !== undefined, !!options.cuts];
   if (modes.filter(Boolean).length > 1)
     throw new Error("Choose one of --at, --every or --cuts.");
@@ -161,8 +169,10 @@ export function planSheet(bundle: ReplayBundle, options: SheetOptions = {}) {
 /** Tile size in px and columns for a film size. */
 export function sheetLayout(
   size: { width: number; height: number },
-  options: { phone?: boolean; cuts?: boolean } = {},
+  options: { phone?: boolean; cuts?: boolean; full?: boolean } = {},
 ) {
+  if (options.full)
+    return { scale: 1, tile: { width: size.width, height: size.height }, columns: 1, rows: 1, perSheet: 1 };
   const scale = options.phone
     ? 360 / size.width
     : Math.min(480 / size.width, 480 / size.height);
@@ -195,6 +205,7 @@ export async function renderSheets(
   durationMs: number;
   size: { width: number; height: number };
   tile: { width: number; height: number };
+  problems?: string[];
 }> {
   const bundle = await loadBundle(dir);
   const plan = planSheet(bundle, options);
@@ -206,6 +217,7 @@ export async function renderSheets(
       deviceScaleFactor: layout.scale,
     });
     const images: (Buffer | undefined)[] = [];
+    let problems: string[] = [];
     try {
       // Plans and frames must come from the same revision.
       if (renderer.bundle.revision !== bundle.revision)
@@ -224,6 +236,7 @@ export async function renderSheets(
         images.push(bytes);
       }
       await renderer.checkRevision();
+      problems = renderer.problems;
     } finally {
       await renderer.close();
     }
@@ -320,6 +333,7 @@ export async function renderSheets(
       durationMs: plan.total,
       size: bundle.project.viewport,
       tile: layout.tile,
+      ...(problems.length ? { problems } : {}),
     };
   } finally {
     await browser.close();
@@ -360,6 +374,8 @@ export async function writeSheets(
   }
   return {
     projectDir: project,
+    // First, so nobody misses it: an empty tile has a reason.
+    ...(result.problems ? { problems: result.problems } : {}),
     revision: result.revision,
     durationMs: result.durationMs,
     size: result.size,

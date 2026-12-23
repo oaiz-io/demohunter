@@ -95,7 +95,8 @@
               },
               "selector": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 4000
               },
               "documentId": {
                 "type": "integer",
@@ -191,7 +192,8 @@
               },
               "selector": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 4000
               },
               "documentId": {
                 "type": "integer",
@@ -258,7 +260,8 @@
               },
               "selector": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 4000
               },
               "documentId": {
                 "type": "integer",
@@ -309,7 +312,8 @@
               },
               "selector": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 4000
               },
               "documentId": {
                 "type": "integer",
@@ -466,6 +470,10 @@
                 "type": "string",
                 "minLength": 1
               },
+              "title": {
+                "type": "string",
+                "maxLength": 300
+              },
               "startMs": {
                 "default": 0,
                 "type": "number",
@@ -520,6 +528,10 @@
               "src": {
                 "type": "string",
                 "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 300
               },
               "atMs": {
                 "type": "number",

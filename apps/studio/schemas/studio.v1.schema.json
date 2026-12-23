@@ -6,10 +6,6 @@
       "type": "string",
       "const": "demohunter.studio"
     },
-    "formatVersion": {
-      "type": "number",
-      "const": 1
-    },
     "protocolVersion": {
       "type": "number",
       "const": 1
@@ -87,16 +83,20 @@
       },
       "required": ["tour"],
       "additionalProperties": false
+    },
+    "formatVersion": {
+      "type": "number",
+      "const": 1
     }
   },
   "required": [
     "format",
-    "formatVersion",
     "protocolVersion",
     "projectId",
     "captureId",
     "createdAt",
-    "files"
+    "files",
+    "formatVersion"
   ],
   "additionalProperties": false
 }

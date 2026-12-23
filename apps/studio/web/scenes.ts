@@ -1,6 +1,7 @@
 import { clipStart, isScene } from "../timeline-math.js";
 import type { ReplayBundle } from "../model.js";
 import { projectUrl } from "./transport.js";
+import { effectiveElementEdit, elementKey, layerEdit, type ElementEdit, type LayerEdit } from "../element-edit-core.js";
 
 /** A sound a scene page declares with `<audio data-start="1.2">`. */
 export type SceneCue = {
@@ -25,7 +26,26 @@ type Layer = {
   src: string;
   /** A replacement loading out of sight; swapped in once ready. */
   pending?: LoadingFrame;
+  /** Stop waiting for the current iframe (see LoadingFrame). */
+  release: () => void;
+  /** Its canvases, which probably hold a WebGL context each. */
+  heavy?: number;
+  /** Closed to free its WebGL context; loads again near its time. */
+  parked?: boolean;
+  /** Its sounds, read before it was parked. */
+  sounds?: Sound[];
 };
+type Sound = { key: string; src: string; startMs: number; volume: number };
+/**
+ * Chromium keeps 16 WebGL contexts in one page and silently drops the oldest
+ * above that, which leaves a black picture. So pages with at most HEAVY
+ * canvases together stay open (those nearest to the playhead), and LOADING
+ * pages load at the same time: half as many when a page has more than one
+ * canvas. Parked pages load again AHEAD_MS before they are needed.
+ */
+const HEAVY = 8,
+  LOADING = 6,
+  AHEAD_MS = 3000;
 type LoadingFrame = {
   iframe: HTMLIFrameElement;
   loaded: Promise<void>;
@@ -33,6 +53,23 @@ type LoadingFrame = {
   release: () => void;
 };
 
+/** One thing on screen in one frame, in page pixels. */
+export interface SceneObject {
+  name: string;
+  visible: boolean;
+  clip?: string;
+  x?: number;
+  y?: number;
+  left?: number;
+  top?: number;
+  right?: number;
+  bottom?: number;
+  rotation?: number;
+  scale?: number;
+  opacity?: number;
+  /** The stage's camera, as set by the scene. */
+  camera?: Record<string, number>;
+}
 /**
  * HTML scenes (intro, outro, chapter cards) and transparent overlays. Every
  * page is a pure function of time: on each update all of its Web Animations
@@ -44,9 +81,51 @@ export class SceneLayer {
   private layers = new Map<string, Layer>();
   private active = false;
   private lastPosition = 0;
+  private lastTotal = Infinity;
   private changes = 0;
+  /** Work the last update started and the picture depends on. */
+  private settling: Promise<unknown>[] = [];
+  private loading = 0;
+  /** Pages that may load at the same time. */
+  private atOnce = LOADING;
+  private queue: (() => void)[] = [];
 
-  constructor(private root: HTMLElement) {}
+  constructor(
+    private root: HTMLElement,
+    /** Edits to elements of scene pages, and what moves them at this moment. */
+    private edits: () => SceneEdits = () => ({ elements: [], moves: [] }),
+  ) {}
+
+  /** Bring a page to its time, with the edits to its drawn layers. */
+  private show(iframe: HTMLIFrameElement, localMs: number): Promise<unknown>[] {
+    const stage = stageOf(iframe);
+    if (stage)
+      try {
+        stage.edit(layerEdits(iframe, this.edits()));
+      } catch (error) {
+        (iframe.contentWindow as Window & typeof globalThis).reportError(error);
+      }
+    return seekDocument(iframe, localMs);
+  }
+
+  /** The drawn layers of the page under a point, the top one first; undefined
+   * when no kit stage is there. x, y: page pixels. */
+  drawnAt(
+    document: Document,
+    x: number,
+    y: number,
+    all = false,
+  ): Element[] | undefined {
+    const layer = [...this.layers.values()].find(
+      (l) => l.iframe.contentDocument === document,
+    );
+    const stage = layer && stageOf(layer.iframe);
+    if (!stage) return undefined;
+    return stage
+      .pick(x, y, all)
+      .map((name) => document.querySelector(layerSelector(name)))
+      .filter((node) => node !== null);
+  }
 
   /** Bumps whenever pages load, swap or change visibility, so callers can
    * skip redrawing a paused frame that nothing touched. */
@@ -126,7 +205,7 @@ export class SceneLayer {
     for (const [id, layer] of this.layers)
       if (!wanted.has(id)) {
         this.discard(layer.pending);
-        layer.iframe.remove();
+        this.close(layer);
         this.layers.delete(id);
       }
     for (const [id, spec] of wanted) {
@@ -167,7 +246,8 @@ export class SceneLayer {
         existing.loaded = next.loaded.then(() => {
           if (existing.pending !== next || this.layers.get(id) !== existing)
             return;
-          const old = existing.iframe;
+          const old = existing.iframe,
+            release = existing.release;
           next.iframe.classList.toggle(
             "visible",
             old.classList.contains("visible"),
@@ -177,13 +257,18 @@ export class SceneLayer {
           existing.src = src;
           existing.trusted = nextTrusted;
           existing.pending = undefined;
+          existing.release = next.release;
+          existing.parked = false;
           // The first page may never have finished loading before it was
           // replaced; the swapped-in one is ready.
           existing.ready = true;
           this.changes++;
+          dropContexts(old);
           old.remove();
+          release();
+          this.opened(existing);
           if (next.iframe.classList.contains("visible"))
-            seekDocument(
+            this.show(
               next.iframe,
               Math.max(0, this.lastPosition - existing.startMs),
             );
@@ -194,14 +279,84 @@ export class SceneLayer {
       const layer: Layer = {
         ...spec,
         iframe: first.iframe,
+        release: first.release,
         ready: false,
         loaded: first.loaded.then(() => {
+          if (layer.iframe !== first.iframe) return;
           layer.ready = true;
           this.changes++;
+          this.opened(layer);
         }),
       };
       this.layers.set(id, layer);
     }
+  }
+
+  /** Remove a page for good. */
+  private close(layer: Layer): void {
+    dropContexts(layer.iframe);
+    layer.iframe.remove();
+    layer.release();
+  }
+
+  /** The last frame of the film is still on screen at its end. */
+  private onScreen(layer: Layer): boolean {
+    const at = this.lastPosition,
+      end = this.lastTotal - 0.5;
+    return (
+      at >= layer.startMs &&
+      (at < layer.endMs || (at >= end && layer.endMs >= end))
+    );
+  }
+  /** How far a layer is from the playhead, in ms; 0 while it is on screen. */
+  private distance(layer: Layer): number {
+    const at = this.lastPosition;
+    if (this.onScreen(layer)) return 0;
+    // Films play forward: what is over is needed later than what comes.
+    return at < layer.startMs ? layer.startMs - at : 2 * (at - layer.endMs) + 1;
+  }
+  /** The pages with a canvas that may be open now: what is on screen always
+   * is, however many canvases that takes. */
+  private near(): Set<Layer> {
+    let open = 0;
+    return new Set(
+      [...this.layers.values()]
+        .filter((l) => l.heavy)
+        .sort((a, b) => this.distance(a) - this.distance(b))
+        .filter((l) => (open += l.heavy!) <= HEAVY || !this.distance(l)),
+    );
+  }
+
+  /** A page finished loading: keep the number of open WebGL pages down. */
+  private opened(layer: Layer): void {
+    layer.heavy = canvasesOf(layer.iframe).length;
+    if (layer.heavy > 1) this.atOnce = LOADING / 2;
+    if (!layer.heavy) return;
+    const near = this.near();
+    for (const other of this.layers.values()) {
+      if (!other.heavy || !other.ready || other.pending || near.has(other)) continue;
+      if (other.iframe.classList.contains("visible")) continue;
+      other.sounds = soundsOf(other.iframe);
+      other.parked = true;
+      other.ready = false;
+      this.close(other);
+      this.changes++;
+    }
+  }
+
+  /** Load a parked page again. */
+  private wake(layer: Layer): void {
+    const { width, height } = layer.iframe.style;
+    const next = this.frame(layer, layer.version, parseFloat(width), parseFloat(height), true);
+    layer.parked = false;
+    layer.iframe = next.iframe;
+    layer.release = next.release;
+    layer.loaded = next.loaded.then(() => {
+      if (layer.iframe !== next.iframe) return;
+      layer.ready = true;
+      this.changes++;
+      this.opened(layer);
+    });
   }
 
   /** A hidden iframe for a scene page; `loaded` resolves once it is frozen on
@@ -216,6 +371,7 @@ export class SceneLayer {
     version: string,
     width: number,
     height: number,
+    first = false,
   ): LoadingFrame {
     const iframe = document.createElement("iframe");
     iframe.className = `scene-frame ${spec.kind}`;
@@ -231,21 +387,55 @@ export class SceneLayer {
       height: `${height}px`,
       zIndex: String(spec.zIndex),
     });
-    let release = () => {};
+    let release = () => {},
+      state: "waiting" | "loading" | "done" = "waiting";
+    const start = () => {
+      if (state !== "waiting") return;
+      state = "loading";
+      this.loading++;
+      iframe.src = projectUrl(`/files/${spec.src}?v=${version}`);
+      this.root.append(iframe);
+    };
     const loaded = new Promise<void>((resolve) => {
-      release = resolve;
+      release = () => {
+        const counted = state === "loading";
+        state = "done";
+        resolve();
+        // After the owner of this page has decided what to park.
+        if (counted)
+          setTimeout(() => {
+            this.loading--;
+            this.next();
+          }, 0);
+      };
       iframe.addEventListener(
         "load",
         async () => {
           const doc = iframe.contentDocument;
-          // Scenes that fetch lifted elements register a ready promise.
-          await (
-            iframe.contentWindow as
-              | (Window & {
-                  demohunterScene?: { ready?: Promise<unknown> };
+          const win = iframe.contentWindow as
+            | (Window &
+                typeof globalThis & {
+                  demohunterScene?: { ready?: Promise<unknown>; taken?: boolean };
                 })
-              | null
-          )?.demohunterScene?.ready?.catch?.(() => {});
+            | null;
+          // Scenes that fetch lifted elements register a ready promise.
+          // Show the page anyway; the renderer reports the error.
+          const scene = () => win?.demohunterScene;
+          try {
+            // A page may ask for more time while Studio waits: a script that
+            // loads its data first, and then makes the stage.
+            for (let last; scene()?.ready !== last; ) {
+              last = scene()?.ready;
+              await inTime(
+                last,
+                READY_MS,
+                `The page was not ready after ${READY_MS / 1000} s: its demohunterScene.ready promise (or a promise given to hold()) never settled.`,
+              );
+            }
+          } catch (error) {
+            win?.reportError?.(error);
+          }
+          if (scene()) scene()!.taken = true;
           await doc?.fonts?.ready;
           await Promise.all(
             [...(doc?.images ?? [])].map((img) => img.decode().catch(() => {})),
@@ -253,19 +443,26 @@ export class SceneLayer {
           // Freeze the page on its first frame right away: animations that
           // ran (and finished) in real time while the page waited could
           // otherwise be auto-removed by the browser as "replaced".
-          seekDocument(iframe, 0);
-          resolve();
+          this.show(iframe, 0);
+          release();
         },
         { once: true },
       );
     });
-    iframe.src = projectUrl(`/files/${spec.src}?v=${version}`);
-    this.root.append(iframe);
-    return { iframe, loaded, release };
+    if (first) this.queue.unshift(start);
+    else this.queue.push(start);
+    this.next();
+    return { iframe, loaded, release: () => release() };
+  }
+
+  /** Start waiting pages while there is room. */
+  private next(): void {
+    while (this.loading < this.atOnce && this.queue.length) this.queue.shift()!();
   }
 
   private discard(frame: LoadingFrame | undefined): void {
     if (!frame) return;
+    dropContexts(frame.iframe);
     frame.iframe.remove();
     frame.release();
   }
@@ -297,11 +494,13 @@ export class SceneLayer {
   update(positionMs: number, totalMs: number): void {
     let covering = false;
     this.lastPosition = positionMs;
+    this.lastTotal = totalMs;
+    this.settling = [];
     for (const layer of this.layers.values()) {
-      const visible =
-        positionMs >= layer.startMs &&
-        (positionMs < layer.endMs ||
-          (positionMs >= totalMs - 0.5 && layer.endMs >= totalMs - 0.5));
+      const visible = this.onScreen(layer);
+      if (visible && layer.parked) this.wake(layer);
+      // Export waits for the page and then draws this frame again.
+      if (visible && exact && !layer.ready) this.settling.push(layer.loaded);
       // A page that is still loading would show as a blank card.
       const shown = visible && layer.ready;
       if (layer.iframe.classList.contains("visible") !== shown) {
@@ -310,8 +509,16 @@ export class SceneLayer {
       }
       if (!shown) continue;
       if (layer.kind === "scene") covering = true;
-      seekDocument(layer.iframe, Math.max(0, positionMs - layer.startMs));
+      this.settling.push(
+        ...this.show(
+          layer.iframe,
+          Math.max(0, positionMs - layer.startMs),
+        ),
+      );
     }
+    for (const layer of [...this.layers.values()].some((l) => l.parked) ? this.near() : [])
+      if (layer.parked && layer.startMs > positionMs && layer.startMs - positionMs < AHEAD_MS)
+        this.wake(layer);
     this.active = covering;
     this.root.classList.toggle("covering", covering);
   }
@@ -329,35 +536,211 @@ export class SceneLayer {
     }
   }
 
+  /** Resolves when the frame of the last update is complete: videos have
+   * reached their frame, and scenes whose seek returned a promise are done.
+   * Export and screenshots wait for this; the live preview does not. A page
+   * may have opened meanwhile (`generation` changed): then draw again. */
+  async settled(): Promise<void> {
+    await Promise.all(this.settling);
+  }
+
+  /** What is where in the frame shown now: the stage's layers and the page
+   * elements with an id or data-track. For `studio measure`. */
+  objects(): SceneObject[] {
+    const found: SceneObject[] = [];
+    for (const [id, layer] of this.layers) {
+      if (!layer.iframe.classList.contains("visible")) continue;
+      const doc = layer.iframe.contentDocument,
+        win = layer.iframe.contentWindow as
+          | (Window & { demohunterScene?: { objects?: () => SceneObject[] } })
+          | null;
+      if (!doc || !win) continue;
+      const add = (o: SceneObject) => found.push({ ...o, clip: id });
+      for (const o of win.demohunterScene?.objects?.() ?? []) add(o);
+      const elements = [
+        ...doc.body.querySelectorAll<HTMLElement>("[id],[data-track]"),
+      ].filter((e) => !/^(canvas|script|style|link|template)$/i.test(e.tagName));
+      for (const e of elements.slice(0, 80)) {
+        const r = e.getBoundingClientRect();
+        let opacity = 1,
+          turn = 0,
+          hidden = r.width < 1 || r.height < 1;
+        for (let p: Element | null = e; p && !hidden; p = p.parentElement) {
+          const style = win.getComputedStyle(p);
+          opacity *= Number(style.opacity);
+          hidden = style.display === "none" || style.visibility === "hidden";
+          if (style.transform !== "none") {
+            const m = new DOMMatrixReadOnly(style.transform);
+            turn += (Math.atan2(m.b, m.a) * 180) / Math.PI;
+          }
+          if (style.rotate !== "none") turn += parseFloat(style.rotate) || 0;
+        }
+        add({
+          name: `#${e.dataset.track || e.id}`,
+          visible: !hidden && opacity > 0.01,
+          x: r.x + r.width / 2,
+          y: r.y + r.height / 2,
+          left: r.left,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          rotation: turn,
+          scale: e.offsetWidth ? r.width / e.offsetWidth : 1,
+          opacity,
+        });
+      }
+    }
+    return found;
+  }
+
   /** Sounds declared inside scene pages, in output time. */
   cues(): SceneCue[] {
     const cues: SceneCue[] = [];
     for (const [id, layer] of this.layers) {
-      const doc = layer.iframe.contentDocument;
-      if (!layer.ready || !doc) continue;
-      doc
-        .querySelectorAll<HTMLAudioElement>("audio[data-start]")
-        .forEach((audio, i) => {
-          const start = Number(audio.dataset.start);
-          const src = projectPath(audio.currentSrc || audio.src);
-          if (!Number.isFinite(start) || !src) return;
-          cues.push({
-            id: `${id}:${audio.id || i}`,
-            src,
-            atMs: layer.startMs + start * 1000,
-            volume: Math.max(0, Math.min(1, Number(audio.dataset.volume ?? 1))),
-          });
-        });
+      const sounds = layer.ready ? soundsOf(layer.iframe) : (layer.sounds ?? []);
+      for (const s of sounds)
+        cues.push({ id: `${id}:${s.key}`, src: s.src, atMs: layer.startMs + s.startMs, volume: s.volume });
     }
     return cues.sort((a, b) => a.atMs - b.atMs);
   }
 }
 
-function seekDocument(iframe: HTMLIFrameElement, localMs: number): void {
+/** What Studio changes in scene pages: saved or drafted edits, and
+ * `edits.animations` at this moment. */
+export type SceneEdits = {
+  elements: ElementEdit[];
+  moves: { target: ElementEdit["target"]; x: number; y: number; scale: number; rotate: number; opacity: number }[];
+};
+/** The stages of a page (scene-kit/stage.js), when its kit can be edited. */
+type Stage = {
+  edit(edits: Record<string, LayerEdit>): void;
+  pick(x: number, y: number, all?: boolean): string[];
+  /** Page px → the layer's own x, y: a 2×2 matrix. */
+  unit(name: string): [number, number, number, number];
+  neighbour(name: string, way: 1 | -1): string | undefined;
+};
+export const LAYER_TAG = "stage-layer";
+export const layerSelector = (name: string) =>
+  `${LAYER_TAG}[data-layer="${name.replace(/["\\\n]/g, (c) => (c === "\n" ? "\\a " : `\\${c}`))}"]`;
+export function stageOf(iframe: HTMLIFrameElement | undefined): Stage | undefined {
+  return (
+    iframe?.contentWindow as
+      | (Window & { demohunterScene?: { layers?: Stage } })
+      | null
+      | undefined
+  )?.demohunterScene?.layers;
+}
+function layerEdits(
+  iframe: HTMLIFrameElement,
+  { elements, moves }: SceneEdits,
+): Record<string, LayerEdit> {
+  const found: Record<string, LayerEdit> = {};
+  const src = iframe.dataset.src;
+  const names = (target: ElementEdit["target"]) => {
+    if (target.scene !== src || !target.selector) return [];
+    try {
+      return [
+        ...iframe.contentDocument!.querySelectorAll<HTMLElement>(target.selector),
+      ]
+        .filter((node) => node.localName === LAYER_TAG)
+        .map((node) => node.dataset.layer!);
+    } catch {
+      return [];
+    }
+  };
+  for (const target of new Map(
+    elements.map((edit) => [elementKey(edit.target), edit.target]),
+  ).values())
+    for (const name of names(target))
+      found[name] = layerEdit(effectiveElementEdit(elements, target)!);
+  for (const move of moves)
+    for (const name of names(move.target)) {
+      const e = (found[name] ??= layerEdit({ id: "move", target: move.target }));
+      e.x += move.x;
+      e.y += move.y;
+      e.scaleX *= move.scale;
+      e.scaleY *= move.scale;
+      e.rotate += move.rotate;
+      e.opacity *= move.opacity;
+    }
+  return found;
+}
+
+/** Export and screenshots: every video frame counts. The live preview skips
+ * seeks shorter than a frame, which it could not show in time anyway. */
+const exact = new URLSearchParams(location.search).get("render") === "1";
+/** Chromium shows the frame before when currentTime is exactly on a frame
+ * boundary (times are rounded to microseconds), so aim just inside it. */
+const INTO_FRAME_S = 0.001;
+/** A scene that never settles must not hang an export. */
+const SETTLE_MS = 10_000,
+  READY_MS = 60_000;
+
+/** Wait for a page's promise, but not for ever: then fail with `message`. */
+async function inTime(
+  wait: unknown,
+  ms: number,
+  message: string,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      wait,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The sounds a page declares, in its own time. */
+function soundsOf(iframe: HTMLIFrameElement): Sound[] {
+  const found: Sound[] = [];
+  iframe.contentDocument
+    ?.querySelectorAll<HTMLAudioElement>("audio[data-start]")
+    .forEach((audio, i) => {
+      const start = Number(audio.dataset.start);
+      const src = projectPath(audio.currentSrc || audio.src);
+      if (!Number.isFinite(start) || !src) return;
+      found.push({
+        key: audio.id || String(i),
+        src,
+        startMs: start * 1000,
+        volume: Math.max(0, Math.min(1, Number(audio.dataset.volume ?? 1))),
+      });
+    });
+  return found;
+}
+
+/** Give a page's WebGL contexts back now; the browser would do it later. */
+function dropContexts(iframe: HTMLIFrameElement): void {
+  const scene = (iframe.contentWindow as SceneWindow | null)?.demohunterScene;
+  if (scene) scene.parked = true;
+  for (const canvas of canvasesOf(iframe)) {
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+}
+type SceneWindow = Window & { demohunterScene?: { parked?: boolean; canvases?: HTMLCanvasElement[] } };
+/** The canvases of a page, and those that its scene kit keeps off the page. */
+function canvasesOf(iframe: HTMLIFrameElement): HTMLCanvasElement[] {
+  const kept = (iframe.contentWindow as SceneWindow | null)?.demohunterScene?.canvases ?? [];
+  return [...new Set([...(iframe.contentDocument?.querySelectorAll("canvas") ?? []), ...kept])];
+}
+
+/** Bring a page to a local time. Returns what the picture still waits for. */
+function seekDocument(
+  iframe: HTMLIFrameElement,
+  localMs: number,
+): Promise<unknown>[] {
+  const waits: Promise<unknown>[] = [];
   const doc = iframe.contentDocument,
     win = iframe.contentWindow as
-      (Window & { demohunterScene?: { seek?: (ms: number) => void } }) | null;
-  if (!doc || !win) return;
+      | (Window & { demohunterScene?: { seek?: (ms: number) => unknown } })
+      | null;
+  if (!doc || !win) return waits;
   for (const animation of doc.getAnimations()) {
     if (animation.playState !== "paused") {
       animation.pause();
@@ -367,14 +750,44 @@ function seekDocument(iframe: HTMLIFrameElement, localMs: number): void {
   }
   doc.querySelectorAll<HTMLMediaElement>("video").forEach((video) => {
     if (!video.paused) video.pause();
-    if (Math.abs(video.currentTime - localMs / 1000) > 0.02)
-      video.currentTime = localMs / 1000;
+    const target = localMs / 1000 + INTO_FRAME_S;
+    if (Math.abs(video.currentTime - target) > (exact ? 0.0005 : 0.02))
+      video.currentTime = target;
+    if (exact && video.seeking)
+      waits.push(
+        inTime(
+          new Promise<void>((resolve) => {
+            video.addEventListener("seeked", () => resolve(), { once: true });
+            video.addEventListener("error", () => resolve(), { once: true });
+          }),
+          SETTLE_MS,
+          `A video did not reach ${Math.round(localMs)} ms in ${SETTLE_MS / 1000} s, so this frame may be wrong.`,
+        ).catch((error) =>
+          (win as Window & typeof globalThis).reportError(error),
+        ),
+      );
   });
   try {
-    win.demohunterScene?.seek?.(localMs);
+    const drawn = win.demohunterScene?.seek?.(localMs);
+    if (typeof (drawn as Promise<unknown> | undefined)?.then === "function")
+      waits.push(
+        exact
+          ? inTime(
+              drawn,
+              SETTLE_MS,
+              `The scene did not finish its frame at ${Math.round(localMs)} ms in ${SETTLE_MS / 1000} s, so this frame may be wrong.`,
+            ).catch((error) =>
+              (win as Window & typeof globalThis).reportError(error),
+            )
+          : (drawn as Promise<unknown>).then(undefined, (error) =>
+              console.error(error),
+            ),
+      );
   } catch (error) {
-    console.error(error);
+    if (exact) (win as Window & typeof globalThis).reportError(error);
+    else console.error(error);
   }
+  return waits;
 }
 
 /** `/projects/<id>/files/audio/x.wav` → `audio/x.wav`. */

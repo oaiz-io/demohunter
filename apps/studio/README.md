@@ -35,6 +35,61 @@ The project has only HTML scene clips. `--size` takes any `WxH` from 100 to 8192
 
 A film written as React components opens in Studio as it is. Start a project with `new`, then add one scene page per scene that renders the film's components at the frame Studio seeks to (`window.demohunterScene.seek(ms)` rendering with `flushSync`), and put the finished mix on the sound track. For Remotion, alias `remotion` and `@remotion/fonts` to small local modules when bundling the page. Preview, notes, agents, contact sheets and export then work on the real film. The [film skill](../../.agents/skills/demohunter-film/references/existing-films.md) has the page, the build and the frame-for-frame check.
 
+### Films from images
+
+Give an agent a set of images and ask for a film: it can cut the pictures into parts, rebuild what was behind them and animate the parts in front of a camera. The [film skill](../../.agents/skills/demohunter-film/references/pictures.md) has the method; the commands are:
+
+```sh
+bun run studio new films/harbour --title "Harbour"
+bun run studio image films/harbour add photos/*.jpg --credit "Own photographs"
+bun run studio image films/harbour view boats                       # a grid in source pixels to read positions from
+bun run studio image films/harbour cut boats sail --box 820,310,420,900
+bun run studio image films/harbour plate boats --without sail --as clean
+bun run studio image films/harbour depth boats
+```
+
+- `add` copies pictures (upright, at most 4096 px) into `scenes/images/<name>/`. `view`, `parts` and every cut write a JPEG to look at under `.studio/looks/`.
+- `cut` selects with boxes and points (SAM 2.1), or with outlines, colours, brightness or depth, which need no model. `plate` removes parts and fills the holes (LaMa for the structure, then texture from the picture itself; `--like [part:]x,y,w,h` says which area to copy from). `depth` estimates a depth map (Depth Anything V2 Small).
+- **The models run on your computer**, in Studio's headless Chromium (WebGPU, else WASM). They are downloaded once, when a command first needs one, from pinned URLs with a fixed SHA-256, to the user cache (`DEMOHUNTER_MODELS` changes the folder, also for the lab). Pictures are never uploaded.
+- In a scene, `kit/stage.js` puts the parts at different depths in front of a real camera (WebGL2) with bending, flow, light, shadow, particles, lines, text and video, and `kit/move.js` has keyed motion, springs, follow-through and deformers. Both are plain JavaScript in the project. A frame is a pure function of time.
+
+### Characters
+
+A picture of a figure can become an actor that turns, walks and shows what it feels. The [character reference](../../.agents/skills/demohunter-film/references/characters.md) of the film skill has the method.
+
+```sh
+bun run studio lab                                                   # what there is, sizes and licences
+bun run studio lab add model                                         # also: draw, rig, motion, sound
+bun run studio actor films/play stand clown --from clown.png         # draw it again, standing free; then --view back
+bun run studio actor films/play make clown --from <front> --back <back> --takes 3
+bun run studio actor films/play faces clown --faces "blink=both eyes closed; happy=a warm smile"
+bun run studio motion films/play wave --text "a person waves with the right hand" --seconds 3 --takes 3 --actor clown
+```
+
+- **The lab** is a set of optional local AI tools. Nothing is downloaded before `lab add`. Each tool gets its own Python environment (made with [uv](https://docs.astral.sh/uv/)) in the user cache, with pinned sources, packages (also those that only build others) and weights, each with its SHA-256: motion 3.4 GB, rig 2.6 GB, model 12.5 GB, draw 9.6 GB, sound 12.9 GB. `lab remove` deletes one. They are made for a Mac with Apple silicon; `motion`, `rig` and `sound` also have a Linux install for NVIDIA cards, which we did not test. The tools run without your speech keys in their environment, and nothing is uploaded.
+- **Results are plain files** in the project: `scenes/actors/<name>.glb`, `scenes/actors/motions/<name>.json`, pictures and WAV files. A film renders without the lab. Your own rigged `.glb` (`actor add`) and animations from a file (`motion --from`) work in the same way; `actor stand-in` makes a plain figure without any model.
+- In a scene, `kit/actor.js` plays the actors with three.js: motions with blends, feet that stay in place, gaze, hands that reach, faces, speech, and walk, trot and gallop for four legs. An actor stands in a picture of the stage or in a 3D set of its own. Several shots can show one performance (`createSet({ start })`).
+- `image draw` and `image swap` draw new pictures and changed places (closed eyes, another hand) from the pictures that you have.
+- `sound make` makes a sound from words, `sound voice` speaks a line with the shapes of its mouth, and `sound listen` says what a listener model hears in a sound or in an export.
+
+The licences of the models are in the list that `studio lab` prints. The person who makes the film must have the right to use the pictures, also for what a model draws from them.
+
+`shot` renders a Blender Python script to a video that a scene plays frame by frame:
+
+```sh
+bun run studio shot films/harbour shots/wheel.py --duration 4000 --alpha   # --still 1 --draft: one quick frame
+```
+
+It starts the Blender that you installed (4.2 or newer; `BLENDER_PATH`), without your speech keys in its environment. A script is code: run only scripts you trust. Results are cached; add `--again` when only a file that the script loads has changed.
+
+`measure` gives numbers about motion: what moves, from where to where, how fast, when it rests, sudden jumps, a picture of the paths, and with `--against <motion.json>` what changed since an earlier version. It describes a film; it does not pass or fail it.
+
+`sound` makes sounds of the world (wind, gust, rain, thunder, sea, crash, fire, paper, clock, ratchet, bell, clang, knock, thump, skid, creak, roar) of any length, with a force curve that follows the picture. `kit --hits <ms,ms>` fits the tempo and start of the score to moments of the film. Both are synthesised and licence-free.
+
+`sheet --at <ms> --full` writes single frames at the film's full size.
+
+Export has `--motion-blur <samples>` (2–64; 8 is good, 16 for very fast motion) and `--shutter <0–1>` (default 0.5). `--master` also writes `master.mov` (ProRes 422 HQ, 10-bit, from lossless frames) for an edit suite or a grade. The stage can grade the picture itself: `lut` (a `.cube` file), `halation`, `lens`, `bloom` and `grain`.
+
 ### Contact sheets
 
 `sheet` shows the whole film in a few images, so an agent can look at it:
@@ -57,6 +112,16 @@ Select an element, then press **Edit** in its toolbar. You can also open the **E
 To rewrite text, double-click it on the canvas. An editor opens over the text in the same font, size and wrapping, with the text selected; playback pauses. The preview updates as you type. **Enter** saves, **Shift+Enter** adds a line break, **Esc** cancels and clicking outside saves. **Tab** saves and moves to the next text on the frame in reading order (**Shift+Tab**: previous). Studio edits the innermost element that holds the clicked text, so double-clicking a bold word changes only that word. Unchanged words keep their formatting and links. Double-click a recorded input to change the value it shows; the recorded typing no longer replaces it. A text edit applies to that element for the whole video. A warning appears when the new text no longer fits the original box. While you hover the canvas in the Edit panel, dashed outlines mark rewritten text.
 
 The same controls work on recorded page elements, HTML scenes and overlays. Changes appear at once and save to `edits.json`. They apply wherever the element appears. The source recording and HTML stay intact. Undo restores saved changes. If an agent changes the project during an edit, Studio keeps your draft and asks you to apply it to the latest version or use the saved version. Export waits for pending element edits to save.
+
+### Edit a drawn film
+
+A scene that draws on the stage (`kit/stage.js`) is edited the same way. Every sprite, part, text, line and video on the stage is a layer. Click what you see: Studio selects the top layer that is opaque at that point. **Option-click** selects the layer behind it. Then drag it, resize it with a corner (it keeps its proportions; Shift frees them) or turn it with the round handle. Double-click a text to rewrite it. The Edit panel also has color and font size (texts and lines), rotation, **Delay** (the layer plays this many ms later), **Bend** (less or more of its bending, when it bends), **Bring forward** and **Send back**. The scene keeps its own motion. Your change lies on top of it for the whole scene, in the preview and in the export. To change the motion itself, write a note on the layer and send it to your agent.
+
+Give layers a clear `name` in the code: it is the name in Studio. Edits belong to that name. A film with an older copy of the kit must be updated first: `bun run studio kit <project-dir> --refresh-kit`.
+
+### Edit the timeline
+
+Drag a sound, music, an overlay or a camera move to another time. Drag its end to trim it, where it has a length (music that starts later still starts at its beginning). Drag the end of a scene to change its length: everything that starts after the scene moves with it, and what starts in a part that you cut off stays in the scene, at its end. A block holds on to the playhead and to other blocks; hold Option to turn that off, press Esc to cancel. Click a block (double-click a scene, or press Enter on a focused block) to see its name, start, length and volume in the Edit panel. A typed value is saved when you press Enter or leave the field. A longer scene does not slow down what it draws. **⌘Z** undoes each change.
 
 Press `C` and click an element to add a **note** with its element and time. The selection toolbar has **Edit**, **Note** and **Copy for agent**. `V` returns to selection; double-click text to rewrite it in place. The editor has Edit, Notes, Script and Agents panels. Your agent can use the same saved overrides through MCP or project files.
 

@@ -295,13 +295,24 @@ export class ElementOverrides {
     for (const { edit, element } of targets) {
       const node = element as Styled,
         doc = node.ownerDocument;
-      if (!node.style) continue;
+      // The stage draws its layers with their edits itself (web/scenes.ts).
+      if (!node.style || node.localName === "stage-layer") continue;
       if (edit.text !== undefined) this.text(node, edit.text);
       if (edit.hidden) this.style(node, "visibility", "hidden");
+      // Turned around its own middle, and still moved along the page.
+      // Other values than an angle ("none", an axis) are plain CSS.
+      const angle = edit.style?.rotate?.trim() ?? "",
+        turn = /^-?(\d+\.?\d*|\.\d+)(deg|rad|grad|turn)$/i.test(angle) ? angle : "";
+      if (turn) this.style(node, "rotate", "none");
       for (const [name, value] of Object.entries(edit.style ?? {}))
-        this.style(node, name, value);
-      if (edit.transform) {
-        const { x, y, scaleX, scaleY } = edit.transform;
+        if (name !== "rotate" || !turn) this.style(node, name, value);
+      if (edit.transform || turn) {
+        const { x, y, scaleX, scaleY } = edit.transform ?? {
+          x: 0,
+          y: 0,
+          scaleX: 1,
+          scaleY: 1,
+        };
         // CSS transforms do not apply to normal inline HTML text.
         if (
           node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
@@ -312,7 +323,7 @@ export class ElementOverrides {
         this.style(
           node,
           "transform",
-          `translate(${x}px, ${y}px) ${base === "none" ? "" : base} scale(${scaleX}, ${scaleY})`,
+          `translate(${x}px, ${y}px) ${turn ? `rotate(${turn}) ` : ""}${base === "none" ? "" : base} scale(${scaleX}, ${scaleY})`,
         );
       }
     }

@@ -31,6 +31,11 @@ export async function atomicWrite(
     throw error;
   }
 }
+/** Only names of files below the project: "../x", "/x" and "a//b" are refused. */
+function inside(relative: string): void {
+  if (path.isAbsolute(relative) || relative.includes("\0") || relative.split(/[\\/]/).some((part) => part === "" || part === "." || part === ".."))
+    throw new Error(`${JSON.stringify(relative)} is not a path inside the project.`);
+}
 /** Read a project file without following symlinks, so a repository cannot
  * point `overrides.css` (or any project file) at ~/.ssh and have Studio serve
  * it. Folders on the way (e.g. `.history/`) must not be symlinks either. */
@@ -45,6 +50,7 @@ export async function readProjectFile(
   relative: string,
   encoding: "utf8" | null = "utf8",
 ): Promise<string | Buffer> {
+  inside(relative);
   if (relative === "events.json" || relative === "elements.json" || relative.startsWith("assets/")) {
     const format = await readFormat(dir);
     if (format?.formatVersion === 2) {

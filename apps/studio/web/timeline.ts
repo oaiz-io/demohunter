@@ -1,6 +1,8 @@
 import { audioIsCurrent, clipDuration, narrationStart, totalDuration } from "../timeline-math.js";
 import type { ReplayBundle } from "../model.js";
 import type { AgentActivity } from "../contract.js";
+import type { TimelinePatch } from "../workspace.js";
+import { itemPlace, type ItemPlace, type ItemRef } from "./item-editor.js";
 
 export type AgentMark = { timeMs: number; title: string };
 type Hooks = {
@@ -12,6 +14,30 @@ type Hooks = {
   waveform: (audioPath: string) => Promise<Float32Array>;
   sceneTitle: (index: number) => string;
   sceneCues: () => { atMs: number; src: string }[];
+  /** Length of a sound file, or undefined when it is not known (yet). */
+  soundLength: (src: string) => number | undefined;
+  /** Absent in exports: blocks can be selected, moved and trimmed. */
+  edit?: {
+    selected: () => ItemRef | undefined;
+    select: (item: ItemRef | undefined) => void;
+    save: (item: ItemRef, patch: TimelinePatch) => Promise<void>;
+  };
+};
+/** Pixels: a drag starts, an end is grabbed, and an edge holds on. */
+const DRAG_PX = 3,
+  EDGE_PX = 7,
+  SNAP_PX = 6;
+type Drag = {
+  item: ItemRef;
+  place: ItemPlace;
+  block: HTMLElement;
+  mode: "move" | "start" | "end";
+  x: number;
+  moved: boolean;
+  /** Times that an edge holds on to. */
+  marks: number[];
+  startMs: number;
+  endMs: number;
 };
 const $ = <T extends HTMLElement = HTMLElement>(s: string) =>
   document.querySelector<T>(s)!;
@@ -70,18 +96,207 @@ export class Timeline {
   constructor(private hooks: Hooks) {
     this.lanes.addEventListener("pointerdown", (event) => {
       if ((event.target as HTMLElement).closest(".note-mark")) return;
+      if (event.button !== 0) return;
+      if (this.grab(event)) return;
       this.dragging = true;
       this.lanes.setPointerCapture(event.pointerId);
       this.seekTo(event);
     });
-    this.lanes.addEventListener("pointermove", (event) => {
-      if (this.dragging) this.seekTo(event);
+    // A click on a scene goes there; a double-click opens it. The pointer is
+    // captured, so the event itself does not say which block it was.
+    this.lanes.addEventListener("dblclick", (event) => {
+      const block = document
+        .elementFromPoint(event.clientX, event.clientY)
+        ?.closest<HTMLElement>('[data-kind="clips"]');
+      if (block) this.choose(block);
     });
-    const stop = () => (this.dragging = false);
-    this.lanes.addEventListener("pointerup", stop);
+    this.lanes.addEventListener("keydown", (event) => {
+      const block = event.target as HTMLElement;
+      if (event.key !== "Enter" || !block.dataset.kind) return;
+      event.preventDefault();
+      this.choose(block);
+    });
+    this.lanes.addEventListener("pointermove", (event) => {
+      if (this.drag) this.pull(event);
+      else if (this.dragging) this.seekTo(event);
+      else this.lanes.style.cursor = this.cursor(event);
+    });
+    this.lanes.addEventListener("pointerup", () => {
+      this.dragging = false;
+      this.drop();
+    });
+    const stop = () => {
+      this.dragging = false;
+      if (!this.drag) return;
+      this.drag = undefined;
+      this.render(this.lastMarks);
+    };
     this.lanes.addEventListener("pointercancel", stop);
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || !this.drag) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        stop();
+      },
+      true,
+    );
     new ResizeObserver(() => this.renderRuler()).observe(this.lanes);
   }
+  private drag?: Drag;
+  private lastMarks: AgentMark[] = [];
+  private msAt(px: number): number {
+    return (px / this.lanes.clientWidth) * totalDuration(this.hooks.bundle().edits);
+  }
+  /** The block under the pointer, and which part of it. */
+  private hit(event: PointerEvent) {
+    const block = (event.target as HTMLElement).closest<HTMLElement>("[data-kind][data-id]");
+    if (!block || !this.hooks.edit) return;
+    const item = { kind: block.dataset.kind, id: block.dataset.id } as ItemRef,
+      place = itemPlace(this.hooks.bundle(), item);
+    if (!place) return;
+    const box = block.getBoundingClientRect(),
+      edge = Math.min(EDGE_PX, box.width / 3);
+    const mode =
+      place.trims.includes("end") && event.clientX > box.right - edge
+        ? "end"
+        : place.trims.includes("start") && event.clientX < box.left + edge
+          ? "start"
+          : "move";
+    return { block, item, place, mode } as const;
+  }
+  /** Open a block in the Edit panel. A recording has nothing to set there. */
+  private choose(block: HTMLElement): void {
+    const item = { kind: block.dataset.kind, id: block.dataset.id } as ItemRef;
+    if (itemPlace(this.hooks.bundle(), item)?.named !== false || item.kind !== "clips")
+      this.hooks.edit?.select(item);
+  }
+  private cursor(event: PointerEvent): string {
+    const hit = this.hit(event);
+    if (!hit) return "";
+    return hit.mode !== "move" ? "ew-resize" : hit.place.moves ? "grab" : "";
+  }
+  /** Take hold of a block. A scene's body still scrubs, as the ruler does. */
+  private grab(event: PointerEvent): boolean {
+    const hit = this.hit(event);
+    if (!hit) {
+      this.hooks.edit?.select(undefined);
+      return false;
+    }
+    if (hit.mode === "move" && !hit.place.moves) {
+      // Scrubbing leaves the open panel and the tool alone.
+      const open = this.hooks.edit!.selected();
+      if (open && !$("#panel-edit").hidden && (open.kind !== hit.item.kind || open.id !== hit.item.id)) this.choose(hit.block);
+      return false;
+    }
+    this.hooks.edit!.select(hit.item);
+    const bundle = this.hooks.bundle(),
+      total = totalDuration(bundle.edits),
+      startMs = hit.place.startMs,
+      endMs = hit.place.endMs ?? startMs;
+    const marks = [0, total, this.position];
+    let at = 0;
+    for (const clip of bundle.edits.clips) marks.push((at += clipDuration(clip)));
+    for (const block of this.lanes.querySelectorAll<HTMLElement>("[data-kind][data-id]")) {
+      if (block === hit.block || block.dataset.kind === "clips") continue;
+      const place = itemPlace(bundle, { kind: block.dataset.kind, id: block.dataset.id } as ItemRef);
+      if (place) marks.push(place.startMs, ...(place.endMs === undefined ? [] : [place.endMs]));
+    }
+    this.drag = {
+      ...hit,
+      // The end of a scene moves the scenes after it: hold on to the playhead.
+      marks: hit.item.kind === "clips" ? [this.position] : marks,
+      // The block may be drawn again while it is held.
+      block: this.blockOf(hit.item) ?? hit.block,
+      x: event.clientX,
+      moved: false,
+      startMs,
+      endMs,
+    };
+    this.lanes.setPointerCapture(event.pointerId);
+    return true;
+  }
+  private blockOf(item: ItemRef) {
+    return [...this.lanes.querySelectorAll<HTMLElement>(`[data-kind="${item.kind}"]`)].find(
+      (block) => block.dataset.id === item.id,
+    );
+  }
+  private pull(event: PointerEvent): void {
+    const d = this.drag!;
+    if (!d.moved && Math.abs(event.clientX - d.x) < DRAG_PX) return;
+    d.moved = true;
+    let by = this.msAt(event.clientX - d.x);
+    const edges = d.mode === "end" ? [d.place.endMs!] : d.mode === "start" || d.place.endMs === undefined ? [d.place.startMs] : [d.place.startMs, d.place.endMs];
+    if (!event.altKey) {
+      const near = edges
+        .flatMap((edge) => d.marks.map((mark) => mark - edge))
+        .sort((a, b) => Math.abs(a - by) - Math.abs(b - by))[0];
+      if (near !== undefined && Math.abs(near - by) < this.msAt(SNAP_PX)) by = near;
+    }
+    const least = 100,
+      total = Math.max(this.msAt(this.lanes.clientWidth), d.place.endMs ?? d.place.startMs);
+    d.startMs = d.place.startMs;
+    d.endMs = d.place.endMs ?? d.startMs;
+    // Only a scene makes the film longer; the rest stays where it can be reached.
+    if (d.mode === "end") {
+      d.endMs = Math.max(d.startMs + least, d.endMs + by);
+      if (d.item.kind !== "clips") d.endMs = Math.min(total, d.endMs);
+    }
+    else if (d.mode === "start") d.startMs = Math.max(0, Math.min(d.endMs - least, d.startMs + by));
+    else {
+      by = Math.max(-d.startMs, Math.min(total - d.endMs, by));
+      d.startMs += by;
+      d.endMs += by;
+    }
+    d.block.classList.add("dragging");
+    d.block.style.left = this.pct(d.startMs);
+    if (d.place.endMs !== undefined) d.block.style.width = `calc(${this.pct(d.endMs - d.startMs)} - 2px)`;
+    d.block.dataset.at = d.mode === "end" ? seconds(d.endMs - d.startMs) : clockMs(d.startMs);
+  }
+  private drop(): void {
+    const d = this.drag;
+    this.drag = undefined;
+    if (!d) return;
+    if (!d.moved) {
+      // A plain click also goes there.
+      this.hooks.seek(this.msAt(d.x - this.lanes.getBoundingClientRect().left));
+      return;
+    }
+    const start = Math.round(d.startMs),
+      end = Math.round(d.endMs);
+    const patch: TimelinePatch =
+      d.item.kind === "sfx"
+        ? { atMs: start }
+        : d.item.kind === "clips"
+          ? { durationMs: end - start }
+          : d.mode === "start"
+            ? { startMs: start }
+            : d.mode === "end"
+              ? { endMs: end }
+              : // Music without an end plays to the film's end.
+                { startMs: start, ...(this.openEnded(d.item) ? {} : { endMs: end }) };
+    void this.hooks.edit!.save(d.item, patch).finally(() => this.render(this.lastMarks));
+  }
+  private openEnded(item: ItemRef): boolean {
+    return (
+      item.kind === "music" &&
+      this.hooks.bundle().edits.audio?.music.find((m) => m.id === item.id)?.endMs === undefined
+    );
+  }
+  /** Mark a block as one that a person can edit. */
+  private item(block: HTMLElement, kind: ItemRef["kind"], id: string): void {
+    block.dataset.kind = kind;
+    block.dataset.id = id;
+    if (this.hooks.edit) block.tabIndex = 0;
+  }
+  /** Outline the selected block. */
+  showSelected(): void {
+    const selected = this.hooks.edit?.selected();
+    for (const block of this.lanes.querySelectorAll<HTMLElement>("[data-kind]"))
+      block.classList.toggle("selected", block.dataset.kind === selected?.kind && block.dataset.id === selected?.id);
+  }
+  private position = 0;
   private seekTo(event: PointerEvent) {
     const rect = this.lanes.getBoundingClientRect();
     const ratio = Math.min(
@@ -94,6 +309,9 @@ export class Timeline {
     return `${(ms / totalDuration(this.hooks.bundle().edits)) * 100}%`;
   }
   render(marks: AgentMark[] = []) {
+    this.lastMarks = marks;
+    // The held block must stay under the pointer; drop() draws again.
+    if (this.drag) return;
     const bundle = this.hooks.bundle();
     const duration = totalDuration(bundle.edits);
     $("#duration-label").textContent = `/ ${clockMs(duration)}`;
@@ -116,7 +334,10 @@ export class Timeline {
       );
       block.dataset.start = String(start);
       block.dataset.end = String(offset);
+      // Drawn again after a change: the scene at the playhead stays marked.
+      block.classList.toggle("active", this.position >= start && this.position < offset);
       block.dataset.clip = clip.id;
+      this.item(block, "clips", clip.id);
       block.style.left = this.pct(start);
       block.style.width = `calc(${this.pct(length)} - 2px)`;
       const title = this.hooks.sceneTitle(i);
@@ -153,6 +374,11 @@ export class Timeline {
       if (row < 0) row = rows.push(0) - 1;
       rows[row] = effect.endMs;
       const block = el("button", "effect-block");
+      this.item(
+        block,
+        ({ zoom: "camera", highlight: "highlights", animate: "animations", overlay: "overlays" } as const)[kind],
+        effect.id,
+      );
       block.style.left = this.pct(effect.startMs);
       block.style.width = `calc(${this.pct(effect.endMs - effect.startMs)} - 2px)`;
       block.style.top = `${row * 26}px`;
@@ -179,8 +405,11 @@ export class Timeline {
       `${Math.max(1, rows.length) * 26 - 4}px`,
     );
     effects.hidden = $("#camera-label").hidden = !all.length;
-    // Voice
+    // Voice; a film whose voices are sounds has no such lane.
     const voice = $("#voice-track");
+    voice.hidden = document.querySelector<HTMLElement>(".label-voice")!.hidden =
+      !bundle.narration.segments.length &&
+      !!(bundle.edits.audio?.sfx ?? []).length;
     voice.replaceChildren();
     const starts = bundle.narration.segments
       .map((s) => (s.text.trim() ? narrationStart(bundle.edits, s) : undefined))
@@ -223,6 +452,7 @@ export class Timeline {
       const end = Math.min(duration, bed.endMs ?? duration);
       if (end <= bed.startMs) continue;
       const block = el("div", "music-block");
+      this.item(block, "music", bed.id);
       block.style.left = this.pct(bed.startMs);
       block.style.width = `calc(${this.pct(end - bed.startMs)} - 2px)`;
       block.title = `${bed.src} · volume ${bed.volume}`;
@@ -230,24 +460,43 @@ export class Timeline {
         el(
           "span",
           undefined,
-          bed.src
-            .split("/")
-            .pop()!
-            .replace(/\.\w+$/, ""),
+          bed.title ??
+            bed.src
+              .split("/")
+              .pop()!
+              .replace(/\.\w+$/, ""),
         ),
       );
       sound.append(block);
     }
     const cues = [
       ...(bundle.edits.audio?.sfx ?? []).map((s) => ({ ...s, scene: false })),
-      ...this.hooks.sceneCues().map((s) => ({ ...s, scene: true })),
-    ];
+      ...this.hooks.sceneCues().map((s) => ({ ...s, id: "", title: undefined, scene: true })),
+    ].sort((a, b) => a.atMs - b.atMs);
+    // Sounds lie in as many rows as sound together; music under them.
+    const free: number[] = [];
+    const least = this.msAt(8) || 0;
     for (const cue of cues) {
+      const length = this.hooks.soundLength(cue.src) ?? 0,
+        name = cue.title ?? cue.src.split("/").pop()!.replace(/\.\w+$/, "");
+      let row = free.findIndex((end) => end <= cue.atMs);
+      if (row < 0) row = free.length < SOUND_ROWS ? free.push(0) - 1 : free.indexOf(Math.min(...free));
+      free[row] = cue.atMs + Math.max(length, least);
       const mark = el("span", cue.scene ? "sfx-mark scene-cue" : "sfx-mark");
+      if (!cue.scene) this.item(mark, "sfx", cue.id);
       mark.style.left = this.pct(Math.min(duration, cue.atMs));
-      mark.title = `${cue.src.split("/").pop()} · ${clockMs(cue.atMs)}`;
+      mark.style.top = `${row * SOUND_ROW_PX}px`;
+      mark.style.width = `max(6px, calc(${this.pct(Math.min(length, duration - cue.atMs))} - 2px))`;
+      mark.title = `${name} · ${clockMs(cue.atMs)}`;
+      mark.append(el("span", undefined, name));
       sound.append(mark);
     }
+    const beds = sound.querySelectorAll<HTMLElement>(".music-block");
+    beds.forEach((bed) => (bed.style.top = `${free.length * SOUND_ROW_PX}px`));
+    $("#tracks").style.setProperty(
+      "--sound-h",
+      `${Math.max(1, free.length + (beds.length ? 1 : 0)) * SOUND_ROW_PX - 2}px`,
+    );
     sound.hidden = $("#sound-label").hidden =
       !(bundle.edits.audio?.music ?? []).length && !cues.length;
     // Notes and agent changes
@@ -277,6 +526,7 @@ export class Timeline {
     notes.hidden = $("#notes-label").hidden =
       !bundle.comments.threads.length && !marks.length;
     this.signature = bundle.revision;
+    this.showSelected();
   }
   private renderRuler() {
     if (!this.signature && !this.hooks.bundle) return;
@@ -307,6 +557,7 @@ export class Timeline {
     sceneOf: (a: AgentActivity) => string | undefined,
   ) {
     const bundle = this.hooks.bundle();
+    this.position = position;
     $("#playhead").style.left = this.pct(position);
     const working =
       activity &&
@@ -444,6 +695,9 @@ export class Timeline {
 }
 /** Quiet time after the last edit before changed thumbnails load again. */
 const THUMB_SETTLE_MS = 1200;
+/** Rows of the sound lane, and how high one is. */
+const SOUND_ROWS = 5,
+  SOUND_ROW_PX = 18;
 /** What a rendered frame depends on; comments, narration text and audio do not.
  * Scene pages count only when the project has scenes or overlays. */
 function visualKey(bundle: ReplayBundle): string {
