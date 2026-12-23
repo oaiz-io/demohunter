@@ -5,6 +5,7 @@ DemoHunter is an OAIZ Labs open-source project. These documents describe the cur
 - [Getting started](getting-started.md): install DemoHunter and generate a first demo.
 - [Troubleshooting](troubleshooting.md): solve common setup and generation problems.
 - [Agent skill](../packages/cli/skills/demohunter/): teach Claude or Codex to author tours.
+- [Film craft skills](../README.md#skills-for-great-films): find, tell and animate a film with an agent.
 - [Contributing](../CONTRIBUTING.md): set up the repository and submit changes.
 - [Security policy](../SECURITY.md): report a vulnerability privately.
 

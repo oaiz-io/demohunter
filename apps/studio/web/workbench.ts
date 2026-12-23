@@ -1,5 +1,6 @@
 import { clipDuration, sourceToOutput, totalDuration } from "../timeline-math.js";
-import type { ReplayBundle } from "../model.js";
+import type { ReplayBundle, Target } from "../model.js";
+import { elementKey, layerName } from "../element-edit-core.js";
 import { commentUri, elementUri, previewLink } from "../links.js";
 import type { ElementIndex, ElementRecord } from "../elements.js";
 import type { AgentActivity } from "../contract.js";
@@ -39,6 +40,9 @@ type Hooks = {
   time: () => number;
   selection: () => string | undefined;
   select: (ref: string, time?: number) => void;
+  /** What is selected in a scene page. */
+  sceneSelection?: () => { target: Target; label: string } | undefined;
+  selectScene?: (target: Target, time: number) => void;
   seek: (time: number) => void;
   hover: (ref?: string) => void;
   api: <T>(url: string, data?: unknown) => Promise<T>;
@@ -330,7 +334,7 @@ export class AgentWorkbench {
     const selected = this.selected();
     setText(
       $("#comment-anchor"),
-      `${selected?.ref ?? "Recording"} · ${clockMs(this.hooks.time())}`,
+      `${selected?.ref ?? this.sceneTarget()?.label ?? this.whole("Recording")} · ${clockMs(this.hooks.time())}`,
     );
   }
   selectionChanged(): void {
@@ -338,6 +342,13 @@ export class AgentWorkbench {
     for (const node of document.querySelectorAll<HTMLElement>(".layer-button"))
       node.classList.toggle("active", node.dataset.ref === element?.ref);
     this.updateTime();
+  }
+  private whole(recording: string): string {
+    return this.hooks.data().index.elements.length ? recording : "Whole film";
+  }
+  /** The element, or drawn layer, of a scene page that notes attach to. */
+  private sceneTarget() {
+    return this.hooks.sceneSelection?.();
   }
   private selected(): ElementRecord | undefined {
     return this.hooks
@@ -467,6 +478,13 @@ export class AgentWorkbench {
     this.openComments();
     $<HTMLTextAreaElement>("#new-comment").focus();
   }
+  /** Show what a note is about, at its moment. */
+  private goTo(thread: ReplayBundle["comments"]["threads"][number]): void {
+    if (thread.elementRef) this.hooks.select(thread.elementRef, thread.timeMs);
+    else if (thread.target && this.hooks.selectScene)
+      this.hooks.selectScene(thread.target, thread.timeMs);
+    else this.hooks.seek(thread.timeMs);
+  }
   openThread(id: string): void {
     const bundle = this.hooks.bundle();
     const thread = bundle.comments.threads.find((t) => t.id === id);
@@ -476,8 +494,7 @@ export class AgentWorkbench {
     this.setResolved(thread.status === "resolved");
     this.activeThread = id;
     this.openComments();
-    if (thread.elementRef) this.hooks.select(thread.elementRef, thread.timeMs);
-    else this.hooks.seek(thread.timeMs);
+    this.goTo(thread);
     this.openComments();
     this.renderComments();
     this.commentCards.get(id)?.scrollIntoView({ block: "nearest" });
@@ -541,14 +558,15 @@ export class AgentWorkbench {
     this.addingComment = true;
     $<HTMLButtonElement>("#add-comment").disabled = true;
     try {
-      const selected = this.selected();
+      const selected = this.selected(),
+        scene = this.sceneTarget(),
+        attach = $<HTMLInputElement>("#attach-comment").checked;
       const body = textarea.value;
       const result = await this.hooks.api<{ id: string }>("/api/comments", {
         action: "add",
         expectedRevision: this.hooks.bundle().revision,
-        elementRef: $<HTMLInputElement>("#attach-comment").checked
-          ? selected?.ref
-          : undefined,
+        elementRef: attach ? selected?.ref : undefined,
+        target: attach && !selected ? scene?.target : undefined,
         timeMs: this.hooks.time(),
         body,
         author: "You",
@@ -571,9 +589,13 @@ export class AgentWorkbench {
       bundle.comments.threads.some((t) => t.id === this.activeThread)
     )
       return this.activeThread;
-    const ref = this.hooks.selection();
+    const ref = this.hooks.selection(),
+      scene = this.sceneTarget();
     return bundle.comments.threads.find(
-      (t) => t.status === "open" && ref && t.elementRef === ref,
+      (t) =>
+        t.status === "open" &&
+        ((ref && t.elementRef === ref) ||
+          (scene && t.target && elementKey(t.target) === elementKey(scene.target))),
     )?.id;
   }
   renderComments(): void {
@@ -641,11 +663,13 @@ export class AgentWorkbench {
         card.querySelector<HTMLButtonElement>(".comment-target")!;
       targetButton.textContent = target
         ? `${target.tag} · ${target.ref}`
-        : "Whole recording";
-      targetButton.onclick = () =>
-        thread.elementRef
-          ? this.hooks.select(thread.elementRef, thread.timeMs)
-          : this.hooks.seek(thread.timeMs);
+        : thread.target
+          ? (layerName(thread.target.selector) ??
+            thread.target.selector ??
+            "Scene")
+          : this.whole("Whole recording");
+      targetButton.title = thread.target?.scene ?? "";
+      targetButton.onclick = () => this.goTo(thread);
       const replies = card.querySelector(".comment-replies")!;
       replies.replaceChildren(
         ...thread.replies.map((reply) => {

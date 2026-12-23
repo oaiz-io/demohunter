@@ -2,6 +2,6 @@
   // Application code plus tests (the base config excludes *.test.ts).
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": ["bun", "node"] },
-  "include": ["*.ts", "web/*.ts"],
+  "include": ["*.ts", "web/*.ts", "image/*.ts", "actor/*.ts", "sound/*.ts", "lab/*.ts"],
   "exclude": []
 }

@@ -804,6 +804,13 @@ body[data-tool="comment"] #select-layer {
   transform-origin: left bottom;
   z-index: 30;
 }
+/* Notes on scene pages: over the page, not under the camera's zoom. */
+#scene-pins {
+  position: absolute;
+  inset: 0;
+  z-index: 21;
+  pointer-events: none;
+}
 .comment-pin.below {
   transform: scale(var(--unscale, 1));
   transform-origin: left top;
@@ -1089,7 +1096,7 @@ body[data-tool="comment"] #select-layer {
   --h: 30px;
 }
 .track-labels .label-sound {
-  --h: 22px;
+  --h: var(--sound-h, 22px);
 }
 .track-labels .label-notes {
   --h: 18px;
@@ -1139,12 +1146,11 @@ body[data-tool="comment"] #select-layer {
   height: 18px;
 }
 .lane-sound {
-  height: 22px;
+  height: var(--sound-h, 22px);
 }
 .music-block {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  height: 16px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1164,13 +1170,16 @@ body[data-tool="comment"] #select-layer {
 }
 .sfx-mark {
   position: absolute;
-  top: 5px;
-  width: 6px;
-  height: 12px;
-  margin-left: -3px;
+  height: 16px;
+  overflow: hidden;
+  padding: 0 5px;
   border-radius: 3px;
-  background: var(--color-ink);
-  opacity: 0.55;
+  background: var(--color-sunken);
+  box-shadow: inset 2px 0 0 var(--color-graphite);
+  color: var(--color-ink-2);
+  font-size: var(--text-micro);
+  line-height: 16px;
+  white-space: nowrap;
 }
 .sfx-mark.scene-cue {
   background: var(--color-agent);
@@ -2724,6 +2733,9 @@ body[data-tool="comment"] #select-layer {
   box-sizing: border-box;
   pointer-events: none;
 }
+.direct-outline.quiet .direct-handle {
+  display: none;
+}
 .direct-outline[hidden] {
   display: none;
 }
@@ -2757,6 +2769,95 @@ body[data-tool="comment"] #select-layer {
   left: -5px;
   bottom: -5px;
   cursor: nesw-resize;
+}
+.direct-handle.turn {
+  left: 50%;
+  top: -26px;
+  width: 11px;
+  height: 11px;
+  margin-left: -5px;
+  border-radius: var(--radius-full);
+  cursor: grab;
+}
+.direct-handle.turn::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  width: 1px;
+  height: 15px;
+  background: #304f9a;
+}
+/* What a click would select in a scene page, by name. */
+/* A timeline block in the hand, with its new time. */
+.lanes [data-kind].selected {
+  outline: 2px solid var(--color-agent);
+  outline-offset: -1px;
+  z-index: 2;
+}
+.lanes [data-kind].dragging {
+  z-index: 3;
+  overflow: visible;
+  cursor: grabbing;
+}
+.lanes [data-kind].dragging::before {
+  content: attr(data-at);
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 2px);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-agent);
+  color: #fff;
+  font: 11px/16px var(--font-mono);
+}
+#item-form {
+  margin-bottom: 14px;
+}
+#item-name {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  margin: 0 0 14px;
+}
+#item-form [hidden] {
+  display: none !important;
+}
+.timeline-item #element-form,
+.timeline-item #element-empty,
+.timeline-item .direct-tip {
+  display: none;
+}
+.direct-hover {
+  position: absolute;
+  z-index: 11;
+  border: 1px dashed var(--color-agent);
+  border-radius: var(--radius-xs);
+  pointer-events: none;
+}
+.direct-hover[hidden] {
+  display: none;
+}
+.direct-hover::after {
+  content: attr(data-label);
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  max-width: 260px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-agent);
+  color: #fff;
+  font: 11px/16px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.direct-hover.low::after {
+  bottom: auto;
+  top: 0;
+}
+[data-on][hidden] {
+  display: none !important;
 }
 #select-layer {
   touch-action: none;

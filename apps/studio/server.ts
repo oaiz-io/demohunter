@@ -10,11 +10,16 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { z } from "zod";
 import { loadBundle, readProjectFile, safeFile, writeJson } from "./storage.js";
-import { targetSchema, validateBundle } from "./model.js";
+import { sceneSelectionSchema, selectionSchema, targetSchema, validateBundle } from "./model.js";
 import { elementPatchSchema } from "./element-edit.js";
 import { regenerateNarration } from "./narration.js";
 import type { SpeechKeyStore } from "./speech-keys.js";
-import { ReplayWorkspace, readOptional } from "./workspace.js";
+import {
+  ReplayWorkspace,
+  readOptional,
+  timelineKinds,
+  timelinePatchSchema,
+} from "./workspace.js";
 import { readActivity } from "./activity.js";
 import { contract } from "./contract.js";
 import { historySummary } from "./storage.js";
@@ -38,6 +43,8 @@ const assetUrl = /(?<![\w/])\/files\/assets\/(?=[0-9a-f]{20}\.)/g;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mime: Record<string, string> = {
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".wasm": "application/wasm",
   ".css": "text/css",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -63,20 +70,6 @@ const mime: Record<string, string> = {
   ".vtt": "text/vtt",
   ".html": "text/html; charset=utf-8",
 };
-const selectionSchema = z
-  .object({
-    nodeId: z.number().int().positive(),
-    documentId: z.number().int().positive().optional(),
-    elementRef: z.string().optional(),
-    tag: z.string(),
-    selector: z.string(),
-    text: z.string(),
-    attributes: z.record(z.string(), z.string()),
-    sourceMs: z.number().finite().nonnegative(),
-    outputMs: z.number().finite().nonnegative(),
-  })
-  .strict();
-
 let assetsPromise:
   | Promise<{ js: Uint8Array; html: string; css: Buffer }>
   | undefined;
@@ -357,7 +350,10 @@ export async function createReplayHandler(
           .then((result) => {
             exportState = {
               running: false,
-              message: "Export ready",
+              message: result.problems?.length
+                ? `Export ready, but a scene had an error: ${result.problems[0]}`
+                : "Export ready",
+              ...(result.problems?.length ? { problems: result.problems } : {}),
               directory: result.directory,
             };
           })
@@ -408,6 +404,13 @@ export async function createReplayHandler(
           });
           return json(res, { ok: true });
         }
+        if (typeof value === "object" && value !== null && "target" in value) {
+          await writeJson(
+            path.join(dir, "selection.json"),
+            sceneSelectionSchema.parse(value),
+          );
+          return json(res, { ok: true });
+        }
         const selection = selectionSchema.parse(value);
         if (selection.elementRef) workspace.element(selection.elementRef);
         await writeJson(path.join(dir, "selection.json"), selection);
@@ -449,6 +452,7 @@ export async function createReplayHandler(
                 action: z.literal("add"),
                 expectedRevision: z.string(),
                 elementRef: z.string().optional(),
+                target: targetSchema.optional(),
                 timeMs: z.number().finite().nonnegative(),
                 body: z.string().min(1).max(10000),
                 author: z.string().optional(),
@@ -486,6 +490,26 @@ export async function createReplayHandler(
           input.revision,
           input.target,
           input.patch,
+        );
+        return json(res, { revision: result.revision });
+      }
+      if (req.method === "POST" && url.pathname === "/api/timeline") {
+        const input = z
+          .object({
+            revision: z.string(),
+            kind: z.enum(timelineKinds),
+            id: z.string().max(200),
+            patch: timelinePatchSchema.default({}),
+            remove: z.boolean().default(false),
+          })
+          .strict()
+          .parse(await body(req));
+        const result = await workspace.editItem(
+          input.revision,
+          input.kind,
+          input.id,
+          input.patch,
+          input.remove,
         );
         return json(res, { revision: result.revision });
       }
@@ -587,7 +611,7 @@ export async function createReplayHandler(
           // folders that aren't trusted the editor sandboxes them (no scripts).
           res.setHeader(
             "Content-Security-Policy",
-            `${scenesTrusted(dir) ? "" : "sandbox allow-same-origin; "}default-src 'self'; script-src 'self'${scenesTrusted(dir) ? " 'unsafe-inline'" : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'`,
+            `${scenesTrusted(dir) ? "" : "sandbox allow-same-origin; "}default-src 'self'; script-src 'self'${scenesTrusted(dir) ? " 'unsafe-inline' 'wasm-unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'`,
           );
           if (!scenesTrusted(dir) && [".js", ".mjs"].includes(extension))
             return json(res, { error: "Scene scripts are off for this folder." }, 403);
@@ -634,7 +658,10 @@ export async function createReplayHandler(
           return send(res, data.subarray(start, end + 1), type, 206);
         }
         // Audio and scene files change in place: revalidated by body hash.
-        if (!relative.startsWith("assets/")) return sendTagged(req, res, data, type);
+        // Not a big one (a 3D model): when a page that loads it closes, the
+        // browser's cache fails the same load of the other pages.
+        if (!relative.startsWith("assets/") && data.length < 1_000_000)
+          return sendTagged(req, res, data, type);
         return send(res, data, type);
       }
       return json(res, { error: "Not found." }, 404);

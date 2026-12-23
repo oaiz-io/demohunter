@@ -2,6 +2,8 @@ import { ensureFormat, readFormat } from "./format.js";
 import {
   elementPatchSchema,
   elementKey,
+  hexColor,
+  layerName,
   patchElement,
   type ElementPatch,
 } from "./element-edit.js";
@@ -16,6 +18,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import path from "node:path";
+import { z } from "zod";
 import { LocalLibrary } from "./library.js";
 import {
   ensureElementIndex,
@@ -40,13 +43,40 @@ import {
   safeFile,
 } from "./storage.js";
 import {
+  sceneSelectionSchema,
+  selectionSchema,
   targetSchema,
   type Target,
   audioIsCurrent,
+  clipStart,
   narrationStart,
   totalDuration,
   type ReplayBundle,
 } from "./model.js";
+
+/** What a person can move and trim on Studio's timeline. */
+export const timelineKinds = [
+  "clips",
+  "overlays",
+  "camera",
+  "highlights",
+  "animations",
+  "music",
+  "sfx",
+] as const;
+export type TimelineKind = (typeof timelineKinds)[number];
+const itemMs = z.number().finite().nonnegative().max(24 * 3_600_000);
+export const timelinePatchSchema = z
+  .object({
+    title: z.string().max(300).optional(),
+    startMs: itemMs.optional(),
+    endMs: itemMs.optional(),
+    atMs: itemMs.optional(),
+    durationMs: itemMs.min(100).max(120_000).optional(),
+    volume: z.number().finite().min(0).max(1).optional(),
+  })
+  .strict();
+export type TimelinePatch = z.infer<typeof timelinePatchSchema>;
 
 export type PreviewState = {
   updatedAt: string;
@@ -86,16 +116,19 @@ export class ReplayWorkspace {
   }
   async selection(): Promise<unknown> {
     const state = await this.previewState();
-    const selected = await readOptional<{
-      elementRef?: string;
-      ref?: string;
-      nodeId: number;
-      documentId?: number;
-      outputMs?: number;
-    }>(this.dir, "selection.json");
+    // The file may come with a cloned project: take only what Studio writes.
+    const saved = await readOptional<unknown>(this.dir, "selection.json").catch(() => null);
+    const drawn = sceneSelectionSchema.safeParse(saved).data,
+      selected = selectionSchema.safeParse(saved).data;
+    if (drawn)
+      return {
+        ...(await this.sceneInfo(drawn.target)),
+        label: drawn.label,
+        selectedAt: drawn.outputMs,
+        preview: state,
+      };
     const ref =
       selected?.elementRef ??
-      selected?.ref ??
       (selected &&
         this.index.elements.find(
           (e) =>
@@ -187,6 +220,42 @@ export class ReplayWorkspace {
       revision: bundle.revision,
     };
   }
+  /** An element of a scene page: its file, the lines that name it, and what
+   * Studio changes on it. */
+  async sceneInfo(target: Target) {
+    const bundle = await loadBundle(this.dir);
+    const key = elementKey(target);
+    const layer = layerName(target.selector);
+    const name = layer ?? /^#([\w-]+)$/.exec(target.selector ?? "")?.[1];
+    let lines: { line: number; text: string }[] = [];
+    if (name && target.scene) {
+      const source = await readProjectFile(this.dir, target.scene).catch(() => "");
+      // "bear.png" is the layer that a helper made from "bear"; "bear 2" the
+      // second one with that name.
+      const words = [name, name.replace(/ \d+$/, ""), name.replace(/\.\w+$/, "")];
+      const all = source.split("\n");
+      const word = words.find((w) => all.some((text) => text.includes(w)));
+      if (word)
+        lines = all
+          .map((text, i) => ({ line: i + 1, text: text.trim().slice(0, 400) }))
+          .filter((l) => l.text.includes(word))
+          .slice(0, 20);
+    }
+    return {
+      target,
+      ...(layer ? { layer } : {}),
+      sceneFile: target.scene,
+      lines,
+      edits: bundle.edits.elements.filter((e) => elementKey(e.target) === key),
+      comments: bundle.comments.threads.filter(
+        (t) => t.target && elementKey(t.target) === key,
+      ),
+      revision: bundle.revision,
+      instruction: layer
+        ? "This is a layer that the scene draws (scenes/kit/stage.js). Change how it moves in the scene file; change place, size, words or delay there or with apply_element_edit and this target. Edits in `edits` lie on top of the file: reset them when you build the same change into the file."
+        : "Change the scene file, or use apply_element_edit with this target.",
+    };
+  }
   async html(ref: string, limit?: number) {
     if (!this.recording)
       return { ref, recording: false, html: "", note: NO_RECORDING };
@@ -211,7 +280,11 @@ export class ReplayWorkspace {
       );
       if (!comment) throw new Error("Comment not found in this capture.");
       return {
-        ...(comment.elementRef ? await this.nodeInfo(comment.elementRef) : {}),
+        ...(comment.elementRef
+          ? await this.nodeInfo(comment.elementRef)
+          : comment.target
+            ? await this.sceneInfo(comment.target)
+            : {}),
         projectDir: this.dir,
         captureId: this.index.captureId,
         revision: bundle.revision,
@@ -304,6 +377,8 @@ export class ReplayWorkspace {
     patch = elementPatchSchema.parse(patch);
     if (target.ref) this.element(target.ref);
     if (target.scene) await safeFile(this.dir, target.scene);
+    if (layerName(target.selector) !== undefined && patch.style?.color && !hexColor(patch.style.color))
+      throw new Error("The colour of a drawn layer is #rrggbb or rgb(r, g, b).");
     return this.change(
       expectedRevision,
       `${patch.reset ? "Reset" : patch.hidden ? "Hide" : "Edit"} ${target.ref ?? target.selector ?? "element"}`,
@@ -315,13 +390,97 @@ export class ReplayWorkspace {
       },
     );
   }
+  /** Move, trim or set one timeline item. When a scene gets longer or shorter,
+   * everything that starts after it moves with the film. */
+  async editItem(
+    expectedRevision: string,
+    kind: TimelineKind,
+    id: string,
+    patch: TimelinePatch,
+    remove = false,
+  ) {
+    return this.change(
+      expectedRevision,
+      `${remove ? "Remove" : "Edit"} ${kind} ${id}`,
+      (draft) => {
+        const { edits, comments } = draft;
+        const list = (
+          kind === "music" || kind === "sfx" ? edits.audio?.[kind] : edits[kind]
+        ) as { id: string }[] | undefined;
+        const item = list?.find((entry) => entry.id === id) as
+          | ({ id: string } & TimelinePatch & { kind?: string })
+          | undefined;
+        if (!item) throw new Error("This item is not on the timeline any more. Reload and retry.");
+        if (remove) {
+          if (kind === "clips") throw new Error("Remove a scene through an agent or edits.json.");
+          list!.splice(list!.indexOf(item), 1);
+          return;
+        }
+        const allowed: Record<TimelineKind, (keyof TimelinePatch)[]> = {
+          clips: ["title", ...(item.kind === "scene" ? (["durationMs"] as const) : [])],
+          overlays: ["title", "startMs", "endMs"],
+          camera: ["startMs", "endMs"],
+          highlights: ["startMs", "endMs"],
+          animations: ["startMs", "endMs"],
+          music: ["title", "startMs", "endMs", "volume"],
+          sfx: ["title", "atMs", "volume"],
+        };
+        for (const key of Object.keys(patch) as (keyof TimelinePatch)[])
+          if (!allowed[kind].includes(key))
+            throw new Error(`${key} is not a setting of ${kind}.`);
+        if (kind === "clips" && patch.durationMs !== undefined) {
+          const from = clipStart(edits, id)!,
+            end = from + item.durationMs!,
+            by = patch.durationMs - item.durationMs!,
+            newEnd = end + by;
+          /** What starts in the part that is cut off stays in this scene. */
+          const inScene = (at: number, length = 0) =>
+            at >= end - 0.5
+              ? at + by
+              : at > from && at + length > newEnd && at + length <= end + 0.5
+                ? Math.max(from, Math.min(at, newEnd - Math.max(1, length)))
+                : at;
+          const shift = (entry: { startMs: number; endMs?: number }, bed = false) => {
+            const { startMs, endMs } = entry;
+            if (endMs === undefined) {
+              entry.startMs = inScene(startMs);
+              return;
+            }
+            // Music that ends with the scene ends with it afterwards too.
+            const over = endMs > end + 0.5 || (bed && endMs >= end - 0.5 && startMs <= newEnd - 100);
+            entry.startMs = startMs > newEnd - 100 && !over ? inScene(startMs, endMs - startMs) : inScene(startMs);
+            entry.endMs =
+              startMs >= end - 0.5 || over
+                ? endMs + by
+                : Math.min(newEnd, entry.startMs + endMs - startMs);
+          };
+          for (const entry of [
+            ...edits.camera,
+            ...edits.highlights,
+            ...(edits.animations ?? []),
+            ...(edits.overlays ?? []),
+          ])
+            shift(entry);
+          for (const bed of edits.audio?.music ?? []) shift(bed, true);
+          for (const cue of edits.audio?.sfx ?? []) cue.atMs = inScene(cue.atMs);
+          for (const thread of comments.threads) thread.timeMs = inScene(thread.timeMs);
+        }
+        Object.assign(item, patch);
+        if (patch.title === "") delete item.title;
+      },
+    );
+  }
   async addComment(input: {
     expectedRevision: string;
     elementRef?: string;
+    target?: Target;
     timeMs: number;
     body: string;
     author?: string;
   }) {
+    if (input.elementRef && input.target)
+      throw new Error("Give elementRef or target, not both.");
+    if (input.target?.scene) await safeFile(this.dir, input.target.scene);
     const id = `comment-${randomUUID()}`,
       now = new Date().toISOString();
     const bundle = await this.change(
@@ -331,6 +490,7 @@ export class ReplayWorkspace {
         draft.comments.threads.push({
           id,
           elementRef: input.elementRef,
+          ...(input.target ? { target: input.target } : {}),
           timeMs: input.timeMs,
           body: input.body,
           author: input.author ?? mutationAuthor.getStore()?.actor ?? "You",

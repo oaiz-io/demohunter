@@ -884,6 +884,8 @@ export interface KitOptions {
   key?: string;
   bpm?: number;
   endingMs?: number;
+  /** The score starts this late in the film; the cues are film times. */
+  startMs?: number;
 }
 
 export interface KitManifest {
@@ -894,6 +896,8 @@ export interface KitManifest {
   bpm: number;
   key: string;
   durationMs: number;
+  /** Where the music clip starts in the film. */
+  startMs: number;
   resolveMs: number;
   beats: number[];
   bars: number[];
@@ -904,6 +908,51 @@ export interface KitManifest {
   /** Offset (ms) of each effect's hit point from its start, for aligning to cuts. */
   sfxAnchorsMs: Record<SfxKind, number>;
   music: { file: "music.wav"; integratedLufs: number; truePeakDb: number; lra: number };
+}
+
+export interface TempoFit {
+  bpm: number;
+  /** When the score starts in the film. */
+  startMs: number;
+  /** How far each hit is from its bar (offMs > 0: the bar is late). */
+  landings: { hitMs: number; barMs: number; offMs: number; section: boolean }[];
+}
+
+/**
+ * The tempo and start whose bars land on the moments of the picture that
+ * matter. The mood's own tempo range (±10%) stays the limit, so this is the
+ * best fit, not always an exact one: read `landings`.
+ */
+export function fitTempo(options: { hits: number[]; endingMs: number; mood?: Mood }): TempoFit {
+  const preset = MOODS[moodOf(options.mood)];
+  const ending = options.endingMs;
+  const { hits } = options;
+  if (!hits.length || hits.some((h) => !(h > 0 && h <= ending))) throw new Error(`Hits are times inside the film, in ms (0 to ${Math.round(ending)}).`);
+  // Phrase starts depend on the number of bars only (see planPhrases).
+  const phrases = new Map<number, Set<number>>();
+  const startsOf = (bars: number) => {
+    if (!phrases.has(bars)) phrases.set(bars, new Set([...planPhrases(bars, preset, parseKey(preset.keys[0]), new Rng(1)).map((p) => p.startBar), bars]));
+    return phrases.get(bars)!;
+  };
+  const landingsOf = (bpm: number, startMs: number) => {
+    const barMs = 240_000 / bpm, bars = Math.max(1, Math.floor((ending - startMs) / barMs + 1e-6));
+    return hits.map((hitMs) => {
+      const bar = Math.max(0, Math.min(bars, Math.round((hitMs - startMs) / barMs)));
+      const at = startMs + bar * barMs;
+      return { hitMs, barMs: Math.round(at), offMs: Math.round(at - hitMs), section: startsOf(bars).has(bar) };
+    });
+  };
+  let best = { cost: Infinity, bpm: preset.bpm[0], startMs: 0 };
+  for (let bpm = preset.bpm[0] * 0.9; bpm <= preset.bpm[1] * 1.1; bpm += 0.1) {
+    const barMs = 240_000 / bpm;
+    for (let startMs = 0; startMs <= Math.min(4000, barMs, ending / 4); startMs += 25) {
+      const rest = (ending - startMs) % barMs;
+      let cost = rest / 40 + startMs / 60;
+      for (const l of landingsOf(bpm, startMs)) cost += Math.abs(l.offMs) ** 1.5 / 10 - (l.section && Math.abs(l.offMs) < 100 ? 40 : 0);
+      if (cost < best.cost) best = { cost, bpm: Math.round(bpm * 100) / 100, startMs };
+    }
+  }
+  return { bpm: best.bpm, startMs: best.startMs, landings: landingsOf(best.bpm, best.startMs) };
 }
 
 /** Render music.wav, sfx/<kind>.wav and cues.json into `dir`. */
@@ -924,6 +973,8 @@ export async function renderKit(dir: string, options: KitOptions): Promise<KitMa
     const sfx = renderSfx(kind, { seed, key: score.key, mood });
     await writeWav(path.join(dir, "sfx", `${kind}.wav`), sfx);
   }
+  const startMs = options.startMs ?? 0;
+  const late = <T extends { startMs: number; endMs: number }>(spans: T[]) => spans.map((x) => ({ ...x, startMs: x.startMs + startMs, endMs: x.endMs + startMs }));
   const manifest: KitManifest = {
     version: 1,
     generator: "demohunter-procedural-score",
@@ -932,12 +983,13 @@ export async function renderKit(dir: string, options: KitOptions): Promise<KitMa
     bpm: score.bpm,
     key: score.key,
     durationMs: options.durationMs,
-    resolveMs: score.resolveMs,
-    beats: score.beats,
-    bars: score.bars,
-    strongCues: score.strongCues,
-    sections: score.sections,
-    chords: score.chords,
+    startMs,
+    resolveMs: score.resolveMs + startMs,
+    beats: score.beats.map((t) => t + startMs),
+    bars: score.bars.map((t) => t + startMs),
+    strongCues: score.strongCues.map((c) => ({ ...c, timeMs: c.timeMs + startMs })),
+    sections: late(score.sections),
+    chords: late(score.chords),
     sfx: [...SFX_KINDS],
     sfxAnchorsMs: Object.fromEntries(SFX_KINDS.map((k) => [k, sfxAnchorMs(k)])) as Record<SfxKind, number>,
     music: {

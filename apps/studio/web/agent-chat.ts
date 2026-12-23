@@ -1,3 +1,4 @@
+import type { Target } from "../model.js";
 import type { AgentEvent, AgentOption, AgentStatus, AgentSummary, AgentSettings } from "../agents.js";
 import { renderMarkdown } from "./markdown.js";
 import { menuSelect } from "./menu-select.js";
@@ -22,7 +23,7 @@ type Hooks = {
   /** Library project id of the demo on screen. */
   project: () => string;
   time: () => number;
-  selection: () => { ref?: string; label?: string } | undefined;
+  selection: () => { ref?: string; target?: Target; label?: string } | undefined;
   /** Playing (not paused) in the editor. */
   playing?: () => boolean;
   /** Element refs on screen in the current frame. */
@@ -407,7 +408,7 @@ export class AgentChat {
       outputMs: Math.round(this.hooks.time()),
       playing: this.hooks.playing?.() ?? false,
       visible: this.hooks.visible?.() ?? [],
-      ...(selection?.ref ? { selection } : {}),
+      ...(selection?.ref || selection?.target ? { selection } : {}),
       ...(notes?.length ? { notes } : {}),
     });
   }

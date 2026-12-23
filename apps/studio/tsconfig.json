@@ -5,6 +5,6 @@
     "skipLibCheck": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["*.ts", "web/*.ts"],
+  "include": ["*.ts", "web/*.ts", "image/*.ts"],
   "exclude": ["*.test.ts"]
 }

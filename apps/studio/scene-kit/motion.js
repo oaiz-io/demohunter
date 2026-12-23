@@ -8,13 +8,16 @@
 //   - Never use timers, Date.now(), requestAnimationFrame loops or random
 //     values that change between frames; use seeded random() instead.
 //   - Create every element up front (hidden is fine), not on the fly.
-// Opened directly in a browser, the page plays in real time for authoring.
+// Opened directly in a browser, the page plays in real time for authoring; the
+// first demohunterScene.seek(ms) from the console or a script stops it there.
 //
 // Helpers: onSeek, lift, ease/easeFn, spring, animate, stagger, split,
 // typewriter, counter, random, progress, and for films:
 //   fitText(el, { max, min })  largest font size (px) at which the text fits
 //   readTime(text)             ms a line must stay settled to be read
 //   kenBurns(el, { from, to, at, dur, easing })  seekable pan and zoom
+// Also in the kit: stage.js (pictures in 3D space: parts, bending, flow,
+// light, particles), move.js (tracks, springs, paths, puppet pins).
 
 const handlers = [];
 /** Run fn(ms) on every frame with the scene's local time in milliseconds. */
@@ -22,7 +25,13 @@ export function onSeek(fn) {
   handlers.push(fn);
 }
 function seek(ms) {
-  for (const handler of handlers) handler(ms);
+  const waits = [];
+  for (const handler of handlers) {
+    const done = handler(ms);
+    if (typeof done?.then === "function") waits.push(done);
+  }
+  // Export waits for a handler that returned a promise (a video frame).
+  if (waits.length) return Promise.all(waits);
 }
 window.demohunterScene = { seek };
 
@@ -32,13 +41,21 @@ if (window.parent === window) {
     document.querySelector('meta[name="demohunter:duration"]')?.content ?? 6000,
   );
   const start = performance.now();
-  const loop = () => {
-    const ms = (performance.now() - start) % (length + 800);
+  let playing = true;
+  const show = (ms) => {
     for (const animation of document.getAnimations()) {
       animation.pause();
       animation.currentTime = ms;
     }
-    seek(ms);
+    return seek(ms);
+  };
+  window.demohunterScene.seek = (ms) => {
+    playing = false;
+    return show(ms);
+  };
+  const loop = () => {
+    if (!playing) return;
+    show((performance.now() - start) % (length + 800));
     requestAnimationFrame(loop);
   };
   addEventListener("load", () => requestAnimationFrame(loop));
@@ -46,6 +63,31 @@ if (window.parent === window) {
 
 // Lifted elements load asynchronously; Studio waits for this before frames.
 const pending = [];
+/** Studio waits for this promise before it draws the first frame. */
+export function hold(promise) {
+  pending.push(promise);
+  settle();
+  return promise;
+}
+/** A page with a stage or a set can load its data before it makes them. The
+ * module is there then, but the picture is not: wait for it for a while. A
+ * page that only uses the helpers of these files goes on without one. */
+let begun;
+export function expectPicture() {
+  if (begun !== undefined) return;
+  begun = false;
+  const start = new Promise((resolve) => { begun = resolve; });
+  hold(Promise.race([start, new Promise((resolve) => {
+    // Most pages have made it when they are loaded.
+    const wait = () => setTimeout(resolve, 4000);
+    if (document.readyState === "complete") wait(); else addEventListener("load", wait, { once: true });
+  })]));
+}
+export function pictureBegins() {
+  if (window.demohunterScene.taken)
+    reportError(new Error("This page made its stage or set after Studio took it as ready, so frames can be empty. Give what it loads first to hold(): await hold(fetch(…))."));
+  begun?.();
+}
 function settle() {
   window.demohunterScene.ready = Promise.all(pending).then(
     () => new Promise((resolve) => setTimeout(resolve, 0)),

@@ -466,6 +466,10 @@
                 "type": "string",
                 "minLength": 1
               },
+              "title": {
+                "type": "string",
+                "maxLength": 300
+              },
               "startMs": {
                 "default": 0,
                 "type": "number",
@@ -520,6 +524,10 @@
               "src": {
                 "type": "string",
                 "minLength": 1
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 300
               },
               "atMs": {
                 "type": "number",

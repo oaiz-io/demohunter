@@ -39,6 +39,12 @@ Place the hit point on the picture's frame or one frame (33 ms) after it, never 
 
 One effect every 3–5 s is plenty. Accent the first and last of a sequence. Never stack two whooshes within 300 ms; vary `volume` by ±0.05 or alternate `whoosh` and `whoosh-soft` so repeated cuts do not sound identical.
 
+**Sounds of the world.** `bun run studio sound <dir> <kind> [--name n] [--seconds s] [--force "0:0.1 2.8:1 5:0"] [--rate a-minute] [--pitch hz]` makes wind, gust, rain, thunder, sea, crash, fire, paper, clock, ratchet, bell, clang, knock, thump, skid, creak or roar in `audio/world/`: any length, no licence. `--force` is a curve in seconds; use the same times as the picture's own motion, so the sound is caused by what is seen. Events print `anchorMs`. Give each thing its own pitch (for three hits: 880, 1109, 1319 Hz, in the key of the score) and make 2–3 versions with `--seed`, so that steps and hooves do not repeat. Beds: `volume` 0.6–1 without a voice, 0.2–0.35 under one. Cut a bed to near zero when the picture stops: silence is the strongest effect you have.
+
+**Real sounds from words.** With the lab tool `sound`: `studio sound <dir> make <name> --text "a heavy velvet curtain opens, rings run on a rail" --seconds 4 --takes 3` writes takes to `audio/made/`. Describe one source, how it acts, and the room. Each take takes about 40 s, whatever its length. Every take says what a listener model hears (`hears`) and where it is loudest (`loudestMs`): choose the take whose first words name your thing, and drop the others; about half are wrong. `loudestMs` is the hit point: `atMs = event − loudestMs`. Short sounds and rooms (applause, coughs, wood, cloth) come out best; music is a sketch, and the `kit` score keeps time better. `studio sound <dir> listen <file or video.mp4>` says what is heard every 2 s, also in your export: use it as your ear, and still write that nobody listened.
+
+**Bars on the big moments.** `kit … --hits 5200,13700` chooses the tempo and start so that bars land there, and prints `startMs` (the music clip's start) and `offMs` for each. Give the 1–3 biggest moments only; more hits fit worse. `--hits … --list` compares all moods and writes nothing. If one is 100–250 ms off, move the picture's moment to the bar.
+
 ## 4. Levels and loudness
 
 | Item | Default |

@@ -4,6 +4,8 @@ Portions adapted from Hyperframes (Apache-2.0, HeyGen) and brag (MIT).
 
 Most weak films are good motion around no story: a list of features, a row of cards, a logo, a URL. Find the story in words first; a beat changed in `PLAN.md` costs a minute, and after the build it costs an hour. When the person gave a script, a storyboard or a reference film, follow theirs and use this file for its gaps.
 
+This file is the short way to a solid plan. It leads to one kind of film: clear, with a hook, a proof and a payoff. For other shapes (contrast, containers, a rule that grows, silence, absurd humour) and for more than your first ideas, use the skills `creative-directions` and `film-storytelling`. When the chosen direction has its own shape, that shape wins over sections 2, 5 and 6.
+
 Contents: 1 The one thing · 2 The spine · 3 Three storylines · 4 Links between beats · 5 The hook · 6 Beats and the payoff · 7 Copy · 8 The `PLAN.md` template · 9 Worked example
 
 ## 1. The one thing
@@ -49,7 +51,9 @@ Write three different films, not three titles for one. Each pairs a **device** (
 
 For each storyline write: device × form; the first two seconds, exactly; the beats in one line; the look in one line; the sound in one line.
 
-Pick the one a stranger would follow and remember, ahead of the most striking picture, and write why in one clause. If the person wants a say, show the three and let them pick; otherwise build your pick and name the other two in the delivery note.
+Before you pick, hold the three against the ideas that anyone would have for this subject, and say which are close to them.
+
+Show the three and let the person pick when they are there to ask. If they asked you to go ahead, pick the one that a stranger would follow and remember, write why in one clause, and name the other two in the delivery note.
 
 ## 4. Links between beats
 

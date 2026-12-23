@@ -37,7 +37,12 @@ test("skills install into the repository, are kept current, and never write thro
     await mkdir(path.join(root, ".agents/skills/demohunter-replay"), { recursive: true });
     await writeFile(path.join(root, ".agents/skills/demohunter-replay/SKILL.md"), "mine");
     const written = await installSkills(root);
-    expect(written).toEqual([".agents/skills/demohunter", ".agents/skills/demohunter-film"]);
+    expect(written).toEqual(
+      ["demohunter", "demohunter-film", "creative-directions", "film-storytelling", "animation-craft", "anti-slop"].map((name) => `.agents/skills/${name}`),
+    );
+    // Whole skills: their cards and scripts too.
+    expect(existsSync(path.join(root, ".agents/skills/creative-directions/scripts/draw.mjs"))).toBe(true);
+    expect(existsSync(path.join(root, ".agents/skills/creative-directions/cards/eyes.txt"))).toBe(true);
     expect(await readFile(path.join(outside, "SKILL.md"), "utf8").catch(() => "none")).toBe("none");
     expect(existsSync(path.join(outside, "skills"))).toBe(false);
     expect(await readFile(path.join(root, ".agents/skills/demohunter-replay/SKILL.md"), "utf8")).toBe("mine");

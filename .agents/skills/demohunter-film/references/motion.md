@@ -4,6 +4,8 @@ Portions adapted from Hyperframes (Apache-2.0, HeyGen) and brag (MIT).
 
 The numbers are defaults measured from strong films; a reference the person gave wins for its beat. For lifts, put-backs, cursor clicks, match cuts and seam rules with full code, use `moves-with-code.md` rather than rebuilding them.
 
+For a style of motion that differs from clean type and UI, use the skill `animation-craft`.
+
 Contents: 1 The kit · 2 Eases and springs · 3 Entrances, exits, staggers · 4 Holds and rhythm · 5 Camera moves · 6 Ken Burns · 7 Transitions · 8 Cuts, J and L · 9 Moves that look generated · 10 Worked example
 
 ## 1. The kit

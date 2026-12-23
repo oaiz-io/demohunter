@@ -14,7 +14,8 @@ import {
 import type { LocalLibrary } from "./library.js";
 import { open, readFile, stat } from "node:fs/promises";
 import { elementHtml, ensureElementIndex, type ElementIndex, type ElementRecord } from "./elements.js";
-import { clipDuration, isScene, narrationStart, outputToSource } from "./model.js";
+import { clipDuration, isScene, narrationStart, outputToSource, targetSchema, type Target } from "./model.js";
+import { layerName } from "./element-edit-core.js";
 import { loadBundle, readProjectFile, safeFile } from "./storage.js";
 import { readFormat } from "./format.js";
 import { restrictFolder, scenesTrusted } from "./trust.js";
@@ -195,7 +196,11 @@ export async function handleAgentRoute(
           ...target,
           outputMs: z.number().finite().nonnegative().optional(),
           selection: z
-            .object({ ref: z.string().max(200).optional(), label: z.string().max(200).optional() })
+            .object({
+              ref: z.string().max(200).optional(),
+              target: targetSchema.optional(),
+              label: z.string().max(200).optional(),
+            })
             .optional(),
           notes: z.array(z.string().max(100)).max(50).optional(),
           /** Paused or playing in the editor. */
@@ -261,6 +266,13 @@ export async function handleAgentRoute(
   }
 }
 
+/** A scene target in words. Names come from the page: quoted as data. */
+const sceneThing = (target: Target) => {
+  const layer = layerName(target.selector);
+  return layer
+    ? `the drawn layer ${JSON.stringify(plain(layer).slice(0, 200))} of ${JSON.stringify(target.scene)}`
+    : `${JSON.stringify(plain(target.selector ?? "").slice(0, 300))} in ${JSON.stringify(target.scene)}`;
+};
 /** What Studio tells the agent about the person's view, ahead of their words.
  * Built from the project on disk, so the page can't put words in Studio's mouth. */
 /** The element index, kept until events.json changes (reading it hashes the
@@ -329,7 +341,7 @@ async function context(
   input: {
     project: string;
     outputMs?: number;
-    selection?: { ref?: string; label?: string };
+    selection?: { ref?: string; target?: Target; label?: string };
     notes?: string[];
     playing?: boolean;
     visible?: string[];
@@ -419,6 +431,11 @@ async function context(
     }
     chips.push(label ?? ref);
   }
+  if (input.selection?.target?.scene) {
+    const label = input.selection.label ? plain(input.selection.label) : undefined;
+    lines.push(`Selected in the scene page: ${sceneThing(input.selection.target)}${label ? ` (${JSON.stringify(label)})` : ""}. get_selection gives its file and lines.`);
+    chips.push(label ?? "Scene element");
+  }
   const notes = (input.notes ?? [])
     .map((id) => bundle.comments.threads.find((t) => t.id === id))
     .filter((t): t is NonNullable<typeof t> => !!t);
@@ -426,7 +443,7 @@ async function context(
     lines.push("Notes to address:");
     for (const note of notes) {
       lines.push(
-        `- note ${note.id} at ${clock(note.timeMs)}${note.elementRef ? ` on ${note.elementRef}` : ""}: ${JSON.stringify(note.body)}`,
+        `- note ${note.id} at ${clock(note.timeMs)}${note.elementRef ? ` on ${note.elementRef}` : note.target ? ` on ${sceneThing(note.target)}` : ""}: ${JSON.stringify(note.body)}`,
       );
       chips.push(`Note: ${note.body.slice(0, 40)}${note.body.length > 40 ? "…" : ""}`);
     }

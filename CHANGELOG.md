@@ -6,7 +6,19 @@ All notable changes to DemoHunter are documented here. Format follows [Keep a Ch
 
 ### Added
 
+- **Skills for great films**: `creative-directions`, `film-storytelling`, `animation-craft` and `anti-slop`. They help a person find directions that differ, tell the story, choose how it moves and replace choices that nobody made. They work with any tool. Install them with `npx skills add oaiz-io/demohunter` or as the Claude Code plugin `film-craft`. Studio adds them to a repository together with its other skills.
+- DemoHunter Studio (alpha): **edit drawn films by hand**. Click a layer of a stage scene to move, resize, turn, recolor, reorder, delay or rewrite it; Option-click selects what is behind. Notes and agents know the layer. Films made before need `studio kit <project> --refresh-kit` once.
+- DemoHunter Studio (alpha): drag and trim sounds, music, overlays, camera moves and scenes on the timeline.
 - DemoHunter Studio (alpha): **Speech keys**. Add an OpenAI or ElevenLabs API key once (Demos page or a demo's Script tab); every demo, `studio narrate` and the MCP `regenerate_narration` tool use it before `OPENAI_API_KEY` / `ELEVENLABS_API_KEY`. Keys are kept in the macOS Keychain, or elsewhere in a private per-user file. The CLI still reads the environment only.
+- DemoHunter Studio (alpha): **films from images**. `studio image` cuts pictures into parts, rebuilds what was behind them and estimates depth, with models that run on your computer. The scene kit has a WebGL stage with a real camera (`stage.js`) and motion for things with weight (`move.js`). The film skill explains how to make such a film.
+- DemoHunter Studio (alpha): **characters**. `studio actor` makes a 3D character with a skeleton from one picture and draws its faces; `studio motion` makes human motion from words and a path. `kit/actor.js` lets characters walk, look, reach, speak and show feelings in a scene, also in a 3D set of their own, and several shots can show one performance.
+- DemoHunter Studio (alpha): **lab**. `studio lab` installs optional AI models that run on your computer (motion, rig, model, draw, sound). Nothing is downloaded before you ask. Made for Macs with Apple silicon.
+- DemoHunter Studio (alpha): `studio image draw` and `swap` make a new view or a changed part of a picture; `studio sound make`, `voice` and `listen` make real sounds and speech from words and describe what is heard.
+- DemoHunter Studio (alpha): film finish: colour tables (`.cube`), halation and lens on the stage, and `studio export --master` for a 10-bit ProRes file.
+- DemoHunter Studio (alpha): `studio shot` renders a Blender Python script to a frame-exact, cached video for a scene. It uses your own Blender.
+- DemoHunter Studio (alpha): `studio measure` describes the motion of a film in numbers and a picture of the paths, and compares two versions.
+- DemoHunter Studio (alpha): `studio sound` makes wind, rain, thunder, sea, paper, clocks, metal, steps, a roar and more; `studio kit --hits` fits the score to moments of the film.
+- DemoHunter Studio (alpha): `studio export --motion-blur` and `--shutter`. Errors in a scene page are reported by sheet and export.
 
 ### Changed
 
@@ -15,6 +27,14 @@ All notable changes to DemoHunter are documented here. Format follows [Keep a Ch
 
 ### Fixed
 
+- DemoHunter Studio (alpha): a film can have any number of WebGL scenes (the browser's limit of 16 gave black pictures), an error late in a film is reported by export, and `studio sheet --full` writes full-size frames.
+- DemoHunter Studio (alpha): on a busy Mac, a cut message from the render browser could stop an export or leave it waiting for ever. That browser is now replaced and the work goes on.
+- DemoHunter Studio (alpha): the export dialog and `manifest.json` name the scenes that had an error.
+- DemoHunter Studio (alpha): a `selection.json` that comes with a cloned project cannot make `get_selection` read files outside the project.
+- DemoHunter Studio (alpha): a stopped export ends at once and removes its temporary files, and ffmpeg and the render browser do not get the speech API keys.
+- DemoHunter Studio (alpha): exports, sheets and screenshots go to the edge of the picture. Before, each corner had some white pixels.
+- DemoHunter Studio (alpha): `studio kit` does not replace a scene kit of another version; `--refresh-kit` does.
+- DemoHunter Studio (alpha): `<video>` in a scene shows the exact frame in previews and exports, a scene's `seek` may be asynchronous, scenes may use WebAssembly, and exports are tagged and converted as BT.709.
 - GitHub workflows now install the Chromium revision required by the lockfile's Playwright version.
 
 ## [0.1.0]

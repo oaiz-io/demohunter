@@ -1,9 +1,16 @@
 import { initializeShell } from "./shell.js";
 import { NarrationPlayback } from "./audio.js";
-import { SceneLayer, type SceneCue } from "./scenes.js";
+import {
+  LAYER_TAG,
+  SceneLayer,
+  type SceneCue,
+  type SceneObject,
+} from "./scenes.js";
+import { ItemEditor } from "./item-editor.js";
+import { elementKey, layerName } from "../element-edit-core.js";
 import {
   ElementEditor,
-  sceneSelector,
+  sceneEntry,
   type Editable,
 } from "./element-editor.js";
 import { ElementOverrides } from "./element-overrides.js";
@@ -33,7 +40,9 @@ declare global {
       select: (ref: string, ms?: number) => void;
       state: () => unknown;
       scenesReady: () => Promise<void>;
+      scenesSettled: () => Promise<void>;
       sceneCues: () => SceneCue[];
+      sceneObjects: () => SceneObject[];
       snapshot: (target: Target) => Snapshot | undefined;
     };
   }
@@ -55,10 +64,35 @@ let position = 0,
   playing = false,
   lastTick = 0;
 let interactionMode: "select" | "comment" = "select";
-const sceneLayer = new SceneLayer($("#scene-layer"));
+const sceneLayer = new SceneLayer($("#scene-layer"), () => ({
+  elements: elementEditor?.edits() ?? bundle?.edits.elements ?? [],
+  moves: (bundle?.edits.animations ?? []).flatMap((effect) => {
+    const now = effect.target.scene && sampleAnimation(effect, position);
+    return now ? [{ target: effect.target, ...now }] : [];
+  }),
+}));
 const motionAudio = new MotionAudio();
 const elementOverrides = new ElementOverrides();
 let elementEditor: ElementEditor | undefined;
+let itemEditor: ItemEditor | undefined;
+/** Lengths of sound files, read from their headers once. */
+const soundLengths = new Map<string, number | undefined>();
+function soundLength(src: string): number | undefined {
+  const key = `${src}?v=${bundle.assetStamps?.[src] ?? ""}`;
+  if (soundLengths.has(key)) return soundLengths.get(key);
+  soundLengths.set(key, undefined);
+  if (renderMode) return undefined;
+  const audio = new Audio();
+  audio.preload = "metadata";
+  audio.onloadedmetadata = () => {
+    if (!Number.isFinite(audio.duration)) return;
+    soundLengths.set(key, audio.duration * 1000);
+    clearTimeout(soundsKnown);
+    soundsKnown = setTimeout(() => timeline?.render(workbench.agentMarks()), 100);
+  };
+  audio.src = projectUrl(`/files/${key}`);
+}
+let soundsKnown: ReturnType<typeof setTimeout> | undefined;
 initializeShell();
 if (
   "demohunterDesktop" in window ||
@@ -529,10 +563,15 @@ function drawEffects(): void {
     for (const [i, thread] of bundle.comments.threads.entries()) {
       if (
         thread.status !== "open" ||
-        !thread.elementRef ||
+        !(thread.elementRef || thread.target) ||
         Math.abs(position - thread.timeMs) > 3000
       )
         continue;
+      if (thread.target) {
+        const target = sceneBox(thread.target);
+        if (target) pins.push({ thread, i, target });
+        continue;
+      }
       const target = boxOf({ ref: thread.elementRef });
       if (target) pins.push({ thread, i, target });
     }
@@ -558,6 +597,10 @@ function drawEffects(): void {
     $("#camera").style.transform = transform;
   }
   // Marks drawn inside the scaled recording keep a constant screen size.
+  $("#scene-pins").style.setProperty(
+    "--unscale",
+    String(1 / Math.max(0.05, baseScale)),
+  );
   const unscale = String(1 / Math.max(0.05, baseScale * cameraScale));
   if (unscale !== drawn.unscale) {
     drawn.unscale = unscale;
@@ -600,9 +643,14 @@ function drawEffects(): void {
   }
   placeHover(hoverBox);
   // Keep pin nodes between preview frames so pointer/keyboard clicks can finish.
-  const pinContainer = $("#comment-pins");
+  const pinContainer = $("#comment-pins"),
+    scenePins = $("#scene-pins");
   const previousPins = new Map(
-    [...pinContainer.querySelectorAll<HTMLButtonElement>(".comment-pin")].map(
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        "#comment-pins .comment-pin, #scene-pins .comment-pin",
+      ),
+    ].map(
       (pin) => [pin.dataset.threadId!, pin] as const,
     ),
   );
@@ -613,9 +661,9 @@ function drawEffects(): void {
       pin = document.createElement("button");
       pin.dataset.threadId = thread.id;
       pin.onclick = () => workbench.openThread(thread.id);
-      pinContainer.append(pin);
+      (thread.target ? scenePins : pinContainer).append(pin);
     }
-    pin.className = `comment-pin${thread.elementRef === selection?.elementRef ? " active" : ""}`;
+    pin.className = `comment-pin${(thread.target ? sceneSelected(thread.target) : thread.elementRef === selection?.elementRef) ? " active" : ""}`;
     pin.textContent = String(i + 1);
     pin.title = thread.body;
     pin.setAttribute(
@@ -623,7 +671,12 @@ function drawEffects(): void {
       `Note ${i + 1}: ${thread.body.slice(0, 100)}`,
     );
     // Pins sit at the element's top-right; near the top edge they hang below.
-    const below = (cameraY + target.y * cameraScale) * baseScale < 28;
+    const below =
+      (thread.target
+        ? target.y
+        : cameraY + target.y * cameraScale) *
+        baseScale <
+      28;
     pin.classList.toggle("below", below);
     Object.assign(pin.style, {
       left: `${target.x + target.width + 2}px`,
@@ -632,7 +685,7 @@ function drawEffects(): void {
   }
   for (const pin of previousPins.values()) pin.remove();
   // The editor and the toolbar measure what was just written.
-  elementEditor?.draw(!$("#panel-edit").hidden && !playing && !renderMode);
+  drawEditor();
   placeToolbar(
     (!!box || !!elementEditor?.rect()) &&
       !playing &&
@@ -640,6 +693,34 @@ function drawEffects(): void {
       !elementEditor?.editingText,
   );
 }
+function drawEditor(): void {
+  const idle = !playing && !renderMode;
+  elementEditor?.draw(
+    !$("#panel-edit").hidden && idle,
+    idle && (!$("#panel-edit").hidden || interactionMode === "comment" || !$("#panel-comments").hidden),
+  );
+}
+/** A scene page's element on screen now, cut to the frame, in film pixels. */
+function sceneBox(target: Target): DOMRect | undefined {
+  const node = findTargets(target).find((found) =>
+    sceneLayer.documents().some((l) => l.document === found.ownerDocument),
+  );
+  const box = node?.getBoundingClientRect(),
+    { width, height } = bundle.project.viewport;
+  if (!box?.width || !box.height || box.right < 0 || box.bottom < 0 || box.left > width || box.top > height)
+    return undefined;
+  const left = Math.max(0, box.left),
+    top = Math.max(0, box.top);
+  return new DOMRect(
+    left,
+    top,
+    Math.min(width - 30 / baseScale, box.right) - left,
+    Math.min(height, box.bottom) - top,
+  );
+}
+const sceneSelected = (target: Target) =>
+  !!elementEditor?.selected?.target.scene &&
+  elementKey(elementEditor.selected.target) === elementKey(target);
 function placeHover(box: DOMRect | undefined): void {
   setHidden($("#hover-box"), !box);
   if (box)
@@ -654,8 +735,8 @@ function placeHover(box: DOMRect | undefined): void {
  * editor's pointer marks), nothing else. */
 function drawHover(): void {
   placeHover(hoverRef ? boxOf({ ref: hoverRef }) : undefined);
-  if (elementEditor?.pointer || !$("#panel-edit").hidden)
-    elementEditor?.draw(!$("#panel-edit").hidden && !playing && !renderMode);
+  if (elementEditor?.hover || elementEditor?.pointer || !$("#panel-edit").hidden)
+    drawEditor();
   drawnKeys.hover = hoverKey();
 }
 /** What drawEffects last wrote, to skip identical writes. */
@@ -733,6 +814,8 @@ function applyAnimations(): void {
     const sampled = sampleAnimation(effect, position);
     if (!sampled) continue;
     for (const element of findTargets(effect.target)) {
+      // The stage moves its layers itself (sceneLayer).
+      if (element.localName === LAYER_TAG) continue;
       const node = element as HTMLElement;
       const computed = node.ownerDocument.defaultView!.getComputedStyle(node);
       work.push({
@@ -834,7 +917,7 @@ function effectsKey(): string {
 /** The pointer: a change moves the hover box only. */
 function hoverKey(): string {
   const pointer = elementEditor?.pointer;
-  return `${hoverRef ?? ""}|${pointer ? `${pointer.x},${pointer.y}` : ""}`;
+  return `${hoverRef ?? ""}|${elementEditor?.hover?.target.selector ?? ""}|${pointer ? `${pointer.x},${pointer.y}` : ""}`;
 }
 /** What the DOM overrides depend on, besides replay events (which re-apply
  * them in the event-cast handler). */
@@ -1066,6 +1149,21 @@ async function runReload(): Promise<void> {
         time: () => position,
         selection: () => selection?.elementRef,
         select: selectRef,
+        sceneSelection: () =>
+          elementEditor?.selected?.target.scene
+            ? elementEditor.selected
+            : undefined,
+        selectScene: (target, time) => {
+          pauseAndSeek(time);
+          const node = findTargets(target)[0];
+          selectEditable(
+            (node && editableOf(node)) ?? {
+              target,
+              label: layerName(target.selector) ?? target.selector ?? "",
+            },
+          );
+          drawEffects();
+        },
         seek,
         hover: (ref) => {
           hoverRef = ref;
@@ -1101,7 +1199,12 @@ async function runReload(): Promise<void> {
                 ref: selection.elementRef,
                 label: `${selection.tag} · ${selection.text.slice(0, 40)}`.trim(),
               }
-            : undefined,
+            : elementEditor?.selected?.target.scene
+              ? {
+                  target: elementEditor.selected.target,
+                  label: elementEditor.selected.label.slice(0, 60),
+                }
+              : undefined,
         error: report,
         toast,
         changesSeen: () => workbench.renderAgent(),
@@ -1129,6 +1232,15 @@ async function runReload(): Promise<void> {
       waveform: (path) => transcript.waveform(path),
       sceneTitle: (i) => workbench.sceneTitle(i),
       sceneCues: () => sceneLayer.cues(),
+      soundLength,
+      edit: renderMode
+        ? undefined
+        : {
+            selected: () => itemEditor?.selected,
+            select: (item) => itemEditor?.select(item),
+            save: (item, patch) =>
+              itemEditor!.save(item, () => patch).catch(report),
+          },
     });
     elementEditor ??= new ElementEditor($("#panel-edit"), {
       bundle: () => bundle,
@@ -1145,7 +1257,10 @@ async function runReload(): Promise<void> {
           .documents()
           .map((layer) => layer.src)
           .join("|"),
-      select: selectEditable,
+      select: (entry) => {
+        selectEditable(entry);
+        chosenBehind = elementKey(entry.target);
+      },
       api,
       reload,
       update,
@@ -1153,6 +1268,25 @@ async function runReload(): Promise<void> {
       editableOf,
       textLayers,
     });
+    itemEditor ??= new ItemEditor($("#panel-edit"), {
+      bundle: () => bundle,
+      api,
+      alongside: (save) => elementEditor!.alongside(save),
+      error: report,
+      toast,
+      open: () => {
+        chooseTool("select");
+        // One thing at a time: an agent must not take the old element for "this".
+        if (elementEditor?.selected || selection)
+          void api("/api/selection", { clear: true }).catch(report);
+        selection = undefined;
+        elementEditor?.select(undefined);
+        workbench.selectionChanged();
+        tab("edit");
+      },
+      changed: () => timeline?.showSelected(),
+    });
+    itemEditor.render();
     renderPanels();
     resize();
     update();
@@ -1193,6 +1327,7 @@ function chooseTool(mode: "select" | "comment"): void {
   drawEffects();
 }
 function clearSelection(): void {
+  itemEditor?.select(undefined);
   selection = undefined;
   elementEditor?.select(undefined);
   hoverRef = undefined;
@@ -1229,6 +1364,7 @@ function persistSelection(): void {
   }).catch(report);
 }
 function selectRef(ref: string, time?: number): void {
+  itemEditor?.select(undefined);
   const record = recordOf(ref);
   if (!record) {
     report(new Error("This element is not part of this capture."));
@@ -1267,26 +1403,35 @@ function editableEntries(): Editable[] {
   );
   for (const layer of sceneLayer.documents()) {
     for (const node of layer.document.querySelectorAll("body, body *")) {
-      if (["SCRIPT", "STYLE", "LINK", "META", "BR"].includes(node.tagName))
+      if (
+        ["SCRIPT", "STYLE", "LINK", "META", "BR", "STAGE-LAYERS", "DEMOHUNTER-TEXT-EDITOR"].includes(node.tagName) ||
+        // The stage's canvas is its layers.
+        (node.tagName === "CANVAS" && node.nextElementSibling?.localName === "stage-layers")
+        // A page that is only a stage has nothing of its own to edit.
+        || (node.tagName === "BODY" && [...node.children].every((c) => ["SCRIPT", "STYLE", "CANVAS", "STAGE-LAYERS"].includes(c.tagName)) && node.querySelector("stage-layers"))
+      )
         continue;
-      entries.push({
-        target: { scene: layer.src, selector: sceneSelector(node) },
-        label: `${node.localName} · ${(node.textContent?.trim() || node.id || layer.src).slice(0, 70)}`,
-      });
+      entries.push(sceneEntry(layer.src, node));
     }
   }
   return entries;
 }
 function selectEditable(entry: Editable): void {
+  itemEditor?.select(undefined);
   setPlaying(false);
   if (entry.target.ref) selectRef(entry.target.ref);
   else {
     selection = undefined;
     elementEditor?.select(entry);
     workbench?.selectionChanged();
-    void api("/api/selection", { clear: true }).catch(report);
+    if (!renderMode)
+      void api("/api/selection", {
+        target: entry.target,
+        label: entry.label.slice(0, 300),
+        outputMs: position,
+      }).catch(report);
   }
-  tab("edit");
+  if (interactionMode === "select") tab("edit");
   drawEffects();
 }
 /** The editable target for a node in the recording or a scene page. */
@@ -1295,11 +1440,7 @@ function editableOf(node: Element): Editable | undefined {
   const layer = sceneLayer
     .documents(false)
     .find((l) => l.document === node.ownerDocument);
-  if (layer)
-    return {
-      target: { scene: layer.src, selector: sceneSelector(node) },
-      label: `${node.localName} · ${(node.textContent?.trim() || node.id || layer.src).slice(0, 70)}`,
-    };
+  if (layer) return sceneEntry(layer.src, node);
   if (!replayer || node.ownerDocument !== replayer.iframe.contentDocument)
     return undefined;
   const record = recordAt(
@@ -1323,20 +1464,41 @@ function textLayers(): Document[] {
   const doc = replayer?.iframe.contentDocument;
   return doc ? [...docs, doc] : docs;
 }
-/** The deepest element under the pointer, in its own document's pixels. */
-function pickText(
-  event: MouseEvent,
-): { node: Element; x: number; y: number } | undefined {
+type SceneHit = { src: string; node?: Element; x: number; y: number };
+/** What is under the pointer in the scene pages, in the page's own pixels:
+ * an element, or a layer that the page draws on its stage. `next`: what is
+ * behind the selected layer. No node: the empty part of an opaque scene. */
+function pickScene(event: MouseEvent, next = false): SceneHit | undefined {
   for (const layer of sceneLayer.documents()) {
     const rect = layer.iframe.getBoundingClientRect();
     const x =
         ((event.clientX - rect.left) * layer.iframe.clientWidth) / rect.width,
       y =
         ((event.clientY - rect.top) * layer.iframe.clientHeight) / rect.height;
-    const node = layer.document.elementFromPoint(x, y);
-    if (node && !["HTML", "BODY"].includes(node.tagName)) return { node, x, y };
-    if (layer.iframe.classList.contains("scene")) return undefined;
+    let node: Element | undefined =
+      layer.document.elementFromPoint(x, y) ?? undefined;
+    if (!node || node.tagName === "CANVAS" || ["HTML", "BODY"].includes(node.tagName)) {
+      const drawn = sceneLayer.drawnAt(layer.document, x, y, next);
+      if (drawn) {
+        const at = next
+          ? drawn.indexOf(findTargets(elementEditor?.selected?.target ?? { selector: "none" })[0]!)
+          : -1;
+        node = drawn[(at + 1) % Math.max(1, drawn.length)];
+      }
+    }
+    if (node && !["HTML", "BODY"].includes(node.tagName))
+      return { src: layer.src, node, x, y };
+    // An opaque HTML scene covers the recording; an overlay can pass through.
+    if (layer.iframe.classList.contains("scene"))
+      return { src: layer.src, x, y };
   }
+}
+/** The deepest element under the pointer, in its own document's pixels. */
+function pickText(
+  event: MouseEvent,
+): { node: Element; x: number; y: number } | undefined {
+  const hit = pickScene(event);
+  if (hit) return hit.node ? { node: hit.node, x: hit.x, y: hit.y } : undefined;
   const doc = replayer?.iframe.contentDocument;
   if (!doc) return undefined;
   const rect = replayer!.iframe.getBoundingClientRect(),
@@ -1348,26 +1510,17 @@ function pickText(
     : undefined;
 }
 function pickEditable(event: MouseEvent): Editable | undefined {
-  for (const layer of sceneLayer.documents()) {
-    const rect = layer.iframe.getBoundingClientRect();
-    const node = layer.document.elementFromPoint(
-      ((event.clientX - rect.left) * layer.iframe.clientWidth) / rect.width,
-      ((event.clientY - rect.top) * layer.iframe.clientHeight) / rect.height,
-    );
-    if (node && !["HTML", "BODY"].includes(node.tagName))
-      return {
-        target: { scene: layer.src, selector: sceneSelector(node) },
-        label: `${node.localName} · ${(node.textContent?.trim() || node.id || layer.src).slice(0, 70)}`,
-      };
-    // An opaque HTML scene covers the recording; an overlay can pass through.
-    if (layer.iframe.classList.contains("scene"))
-      return node
-        ? {
-            target: { scene: layer.src, selector: "body" },
-            label: "Scene background",
-          }
-        : undefined;
-  }
+  const hit = pickScene(event, event.altKey);
+  // A copy of the scene kit from before layers could be edited.
+  if (hit?.node?.matches("canvas#stage") && hit.node.nextElementSibling?.localName !== "stage-layers")
+    toast("To edit the layers of this scene, update the film's kit: studio kit <project> --refresh-kit");
+  if (hit)
+    return hit.node
+      ? sceneEntry(hit.src, hit.node)
+      : {
+          target: { scene: hit.src, selector: "body" },
+          label: "Scene background",
+        };
   const node = pickNode(event);
   const record =
     node && recordAt(replayer?.getMirror().getId(node), currentDocumentId());
@@ -1380,15 +1533,56 @@ function pickEditable(event: MouseEvent): Editable | undefined {
 }
 $("#select-layer").addEventListener("pointerdown", (event) => {
   if (interactionMode !== "select" || $("#panel-edit").hidden) return;
+  // A layer that was chosen behind others can be dragged there; a click
+  // without a drag selects the one on top again.
+  const held = elementEditor?.selected?.target;
+  if (held && !event.altKey && elementKey(held) === chosenBehind && layersAt(event, held).length) {
+    elementEditor!.begin(event);
+    return;
+  }
   const entry = pickEditable(event);
   if (!entry) return;
+  const again =
+    !!elementEditor?.selected &&
+    elementKey(elementEditor.selected.target) === elementKey(entry.target);
   selectEditable(entry);
-  elementEditor?.begin(event);
+  chosenBehind = event.altKey ? elementKey(entry.target) : "";
+  // A picture that fills the frame moves only when it was selected before.
+  if (again || !fillsFrame(entry.target)) elementEditor?.begin(event);
 });
+/** The layer that Option-click or the element list selected. */
+let chosenBehind = "";
+/** The nodes of a layer target that are drawn under the pointer. */
+function layersAt(event: MouseEvent, target: Target): Element[] {
+  const node = findTargets(target)[0];
+  const page = sceneLayer
+    .documents()
+    .find((layer) => layer.document === node?.ownerDocument);
+  if (!node || node.localName !== LAYER_TAG || !page) return [];
+  const rect = page.iframe.getBoundingClientRect();
+  return (
+    sceneLayer.drawnAt(
+      page.document,
+      ((event.clientX - rect.left) * page.iframe.clientWidth) / rect.width,
+      ((event.clientY - rect.top) * page.iframe.clientHeight) / rect.height,
+      true,
+    ) ?? []
+  ).filter((found) => found === node);
+}
+function fillsFrame(target: Target): boolean {
+  const node = findTargets(target)[0];
+  if (node?.localName !== LAYER_TAG) return false;
+  const box = node.getBoundingClientRect(),
+    view = bundle.project.viewport;
+  return box.left <= 1 && box.top <= 1 && box.right >= view.width - 1 && box.bottom >= view.height - 1;
+}
 $("#select-layer").onclick = (event: MouseEvent) => {
   if (elementEditor?.consumeClick()) return;
+  // Option-click went one layer deeper on pointerdown already.
+  if (event.altKey && interactionMode === "select" && !$("#panel-edit").hidden) return;
   const entry = pickEditable(event);
   if (!entry) return;
+  chosenBehind = "";
   if (entry.target.ref) selectRef(entry.target.ref, position);
   else selectEditable(entry);
   if (interactionMode === "comment") {
@@ -1410,15 +1604,38 @@ $("#select-layer").ondblclick = (event: MouseEvent) => {
 $("#select-layer").onmousemove = (event: MouseEvent) => {
   if (elementEditor)
     elementEditor.pointer = { x: event.clientX, y: event.clientY };
+  if (sceneLayer.covering || sceneLayer.documents().length) {
+    hoverRef = undefined;
+    hoverAt = event;
+    // Asking the stage what it drew is work: once per frame is enough.
+    if (!hoverAsked) {
+      hoverAsked = true;
+      requestAnimationFrame(() => {
+        hoverAsked = false;
+        if (!hoverAt || !elementEditor || playing) return;
+        const hit = pickScene(hoverAt);
+        elementEditor.hover = hit?.node && sceneEntry(hit.src, hit.node);
+        if (!hit) hoverRecording(hoverAt);
+        wake();
+      });
+    }
+    return;
+  }
+  hoverRecording(event);
+};
+let hoverAt: MouseEvent | undefined,
+  hoverAsked = false;
+function hoverRecording(event: MouseEvent): void {
   const node = pickNode(event);
   hoverRef = recordAt(
     node && replayer?.getMirror().getId(node),
     currentDocumentId(),
   )?.ref;
-};
+}
 $("#select-layer").onmouseleave = () => {
   hoverRef = undefined;
-  if (elementEditor) elementEditor.pointer = undefined;
+  hoverAt = undefined;
+  if (elementEditor) elementEditor.pointer = elementEditor.hover = undefined;
 };
 /** Bring an element into view without selecting it (Show on canvas). */
 function showElement(ref: string): void {
@@ -2022,21 +2239,26 @@ async function publishPreview(): Promise<void> {
   }
 }
 window.addEventListener("beforeunload", (event) => {
-  if (transcript.dirtyCount || elementEditor?.dirtyCount)
+  if (hasDrafts())
     event.preventDefault();
 });
 /** Save every pending draft (script text and element edits). */
 function flushDrafts(): Promise<void> {
-  return transcript.flushAll().then(() => elementEditor?.flushAll());
+  return transcript
+    .flushAll()
+    .then(() => elementEditor?.flushAll())
+    .then(() => itemEditor?.flush());
 }
 const hasDrafts = () =>
-  transcript.dirtyCount + (elementEditor?.dirtyCount ?? 0) > 0;
+  transcript.dirtyCount + (elementEditor?.dirtyCount ?? 0) > 0 ||
+  !!itemEditor?.dirty;
 // Leaving the page must not lose what was typed in the last second.
 if (!renderMode) {
   // On pagehide there is no second round trip: start both flushes at once.
   addEventListener("pagehide", () => {
     void transcript.flushAll().catch(() => {});
     void elementEditor?.flushAll().catch(() => {});
+    void itemEditor?.flush();
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return;
@@ -2083,7 +2305,17 @@ window.__replayLab = {
     captureId: workspaceData?.index.captureId,
   }),
   scenesReady: () => sceneLayer.ready(),
+  scenesSettled: async () => {
+    // A page that opened for this frame has to be drawn with it.
+    for (let round = 0; round < 5; round++) {
+      const before = sceneLayer.generation;
+      await sceneLayer.settled();
+      if (sceneLayer.generation === before) return;
+      seek(position);
+    }
+  },
   sceneCues: () => sceneLayer.cues(),
+  sceneObjects: () => sceneLayer.objects(),
   snapshot: (target) => {
     const element = findTargets(target)[0];
     return element ? snapshotElement(element) : undefined;

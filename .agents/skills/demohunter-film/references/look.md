@@ -28,9 +28,9 @@ Banning a default only moves the film to the next one; outside input breaks it, 
 2. **A reference the person gave**: its grammar, never its content (shot lengths, title entrances, transitions, palette roles, type scale).
 3. **The subject's own world**: its era, materials and place of use. A CLI lives in its terminal's monospace and colour scheme; a history essay in the archive's paper and print.
 
-## 4. Banned defaults
+## 4. Defaults that nobody chose
 
-Where generated films land when nothing was decided. Use one only as the brand or reference does.
+Where generated films land when nothing was decided. None of them is wrong in itself. Keep one when the brand, the reference, the person or the subject gives a reason. The right-hand column is a first way out, not the new rule: if every film takes it, it becomes the next default (`anti-slop` has the method).
 
 | Default | Instead |
 | --- | --- |
@@ -48,7 +48,7 @@ Where generated films land when nothing was decided. Use one only as the brand o
 | The logo docked in a corner | the mark lands once, with weight, on the close |
 | Cuts between a black terminal and a white page | a dip cut, or match their brightness |
 
-After your first sheet, name every default the frames show, listed or not, and add it to BANNED with its replacement. The list grows with every film.
+After your first sheet, name every default that the frames show, listed or not. For each: keep it with a reason, change it to something from the subject, or remove it. Write what this film must not become in BANNED.
 
 ## 5. Type for video
 

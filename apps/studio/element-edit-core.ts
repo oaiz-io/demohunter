@@ -79,3 +79,84 @@ export function patchElement(
       ...patch.transform,
     };
 }
+
+/** The layer that a scene target means, if it means one. */
+export function layerName(selector: string | undefined): string | undefined {
+  return /^stage-layer\[data-layer="((?:[^"\\]|\\.)*)"\]$/
+    .exec(selector ?? "")?.[1]
+    ?.replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_, code, char) =>
+      code ? String.fromCodePoint(Math.min(0x10ffff, Number.parseInt(code, 16))) : char,
+    );
+}
+/** An edit as the stage of a drawn scene (scene-kit/stage.js) takes it. */
+export type LayerEdit = {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotate: number;
+  opacity: number;
+  hidden?: boolean;
+  text?: string;
+  color?: string;
+  size?: number;
+  bend?: number;
+  delay?: number;
+  above?: string;
+  below?: string;
+  /** Not drawn while its words are rewritten above it. */
+  unseen?: boolean;
+};
+const number = (value: string | undefined, fallback: number) => {
+  const n = Number.parseFloat(value ?? "");
+  return Number.isFinite(n) ? n : fallback;
+};
+/** One layer's setting from the same edit an HTML element gets. */
+export function layerEdit(edit: ElementEdit): LayerEdit {
+  const style = edit.style ?? {},
+    t = edit.transform;
+  const opacity = number(style.opacity, 1);
+  return {
+    x: t?.x ?? 0,
+    y: t?.y ?? 0,
+    scaleX: t?.scaleX ?? 1,
+    scaleY: t?.scaleY ?? 1,
+    rotate: number(style.rotate, 0),
+    opacity: Math.min(1, Math.max(0, style.opacity?.trim().endsWith("%") ? opacity / 100 : opacity)),
+    hidden:
+      edit.hidden ||
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      undefined,
+    text: edit.text,
+    color: hexColor(style.color),
+    size: style["font-size"]
+      ? Math.max(1, number(style["font-size"], 16))
+      : undefined,
+    bend: style["--layer-bend"]
+      ? Math.max(0, Math.min(4, number(style["--layer-bend"], 1)))
+      : undefined,
+    delay: number(style["--layer-delay"], 0) || undefined,
+    above: style["--layer-above"] || undefined,
+    below: style["--layer-below"] || undefined,
+    unseen: style["-webkit-text-fill-color"] === "transparent" || undefined,
+  };
+}
+/** The stage takes #rrggbb; people and agents write any hex or rgb(). */
+export function hexColor(value: string | undefined): string | undefined {
+  const text = value?.trim() ?? "";
+  if (/^#[0-9a-f]{6}$/i.test(text)) return text.toLowerCase();
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(text);
+  if (short)
+    return `#${short
+      .slice(1)
+      .map((c) => c + c)
+      .join("")}`.toLowerCase();
+  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(text);
+  return rgb
+    ? `#${rgb
+        .slice(1, 4)
+        .map((n) => Math.min(255, Number(n)).toString(16).padStart(2, "0"))
+        .join("")}`
+    : undefined;
+}

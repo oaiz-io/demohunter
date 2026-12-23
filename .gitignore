@@ -145,3 +145,9 @@ examples/nextjs-demo/next-env.d.ts
 .demohunter/cache/
 .playwright-mcp/
 .planning/HANDOFF.json
+
+# Python
+__pycache__/
+
+# macOS
+.DS_Store
