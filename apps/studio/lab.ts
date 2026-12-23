@@ -298,7 +298,7 @@ export async function labRun<T extends object>(tool: LabTool, request: object, o
   try {
     await writeFile(file, JSON.stringify(request), { mode: 0o600 });
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(python(tool), ["-I", path.join(HERE, `${tool}.py`), folder, path.join(folder, "weights"), file], { stdio: ["ignore", "pipe", "pipe"], env: childEnv(), cwd: path.join(folder, "weights") });
+      const child = spawn(python(tool), ["-I", "-B", path.join(HERE, `${tool}.py`), folder, path.join(folder, "weights"), file], { stdio: ["ignore", "pipe", "pipe"], env: childEnv(), cwd: path.join(folder, "weights") });
       const free = tied(child);
       let text = "", rest = "";
       const take = (d: Buffer) => {

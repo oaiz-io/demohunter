@@ -59,7 +59,7 @@ export async function addActor(dir: string, name: string, model: Buffer, options
   await loadBundle(dir);
   const glb = readGlb(model, "The model");
   const bones = skeletonOf(glb);
-  if (!bones.length) throw new Error("The model has no skeleton. Give it one with: studio actor <dir> rig <name> --model file.glb");
+  if (!bones.length) throw new Error("The model has no skeleton. The lab tool rig gives it one: studio actor <dir> add <name> --model file.glb");
   const map = mapBones(bones), turn = options.turn ?? map.turn;
   turnModel(glb, turn);
   const box = boundsOf(glb), own = box.max[1] - box.min[1];

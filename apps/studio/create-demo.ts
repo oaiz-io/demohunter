@@ -138,7 +138,7 @@ export async function creationBrief(root: string, place: { name: string; branch?
     ...(skills.length
       ? [
           "",
-          `DemoHunter's skills are in this repository: ${skills.join(", ")}. Use them: demohunter (writing tours), demohunter-film (any film: the plan and the story first, then the look, motion, sound and words; product films, explainers, essays, data stories and shorts) demohunter-replay (editing the captured demo), and for finding and shaping a film: creative-directions, film-storytelling, animation-craft and anti-slop. Follow demohunter-film when they ask for something more than a walkthrough.`,
+          `DemoHunter's skills are in this repository: ${skills.join(", ")}. Use them: demohunter (writing tours), demohunter-film (any film: the plan and the story first, then the look, motion, sound and words; product films, explainers, essays, data stories and shorts), demohunter-replay (editing the captured demo), and for finding and shaping a film: creative-directions, film-storytelling, animation-craft and anti-slop. Follow demohunter-film when they ask for something more than a walkthrough.`,
         ]
       : []),
     "",

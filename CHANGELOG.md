@@ -4,6 +4,10 @@ All notable changes to DemoHunter are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+Everything since 0.1.0. The Studio changes are in this repository; the `demohunter` npm package does not contain Studio.
+
 ### Added
 
 - **Skills for great films**: `creative-directions`, `film-storytelling`, `animation-craft` and `anti-slop`. They help a person find directions that differ, tell the story, choose how it moves and replace choices that nobody made. They work with any tool. Install them with `npx skills add oaiz-io/demohunter` or as the Claude Code plugin `film-craft`. Studio adds them to a repository together with its other skills.
@@ -53,5 +57,6 @@ Initial public release.
 - OpenAI narration with deterministic local cache, atomic writes, sha256 integrity, and offline reuse.
 - Portable Zod-validated `manifest.json` for downstream consumers.
 
-[Unreleased]: https://github.com/oaiz-io/demohunter/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/oaiz-io/demohunter/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/oaiz-io/demohunter/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oaiz-io/demohunter/releases/tag/v0.1.0
