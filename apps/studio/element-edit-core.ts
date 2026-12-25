@@ -3,6 +3,7 @@
 import type { ElementPatch } from "./element-edit.js";
 export type { ElementPatch };
 import type { ReplayEdits, Target } from "./model.js";
+import { madeTime, poseAt, stepped, type Motion } from "./motion-edit.js";
 
 export type ElementEdit = ReplayEdits["elements"][number];
 export function elementKey(target: Target): string {
@@ -26,6 +27,7 @@ export function effectiveElementEdit(
         ...edit,
         style: { ...result?.style, ...edit.style },
         transform: edit.transform ?? result?.transform,
+        motion: edit.motion ?? result?.motion,
       };
   return result;
 }
@@ -78,6 +80,13 @@ export function patchElement(
       ...effectiveElementEdit(elements, target)?.transform,
       ...patch.transform,
     };
+  if (patch.motion !== undefined) {
+    const motion = { ...effectiveElementEdit(elements, target)?.motion, ...patch.motion };
+    for (const e of matching) delete e.motion;
+    for (const key of Object.keys(motion) as (keyof typeof motion)[])
+      if (motion[key] === null || motion[key] === undefined) delete motion[key];
+    if (patch.motion && Object.keys(motion).length) edit.motion = motion as Motion;
+  }
 }
 
 /** The layer that a scene target means, if it means one. */
@@ -101,7 +110,12 @@ export type LayerEdit = {
   color?: string;
   size?: number;
   bend?: number;
+  /** ms that the layer is behind the scene (before it: less than 0). */
   delay?: number;
+  /** The moment that the layer shows at another moment of the scene. */
+  clock?: (ms: number) => number;
+  /** How far it moves from a resting value. */
+  amount?: [prop: string, by: number, around: number][];
   above?: string;
   below?: string;
   /** Not drawn while its words are rewritten above it. */
@@ -111,18 +125,26 @@ const number = (value: string | undefined, fallback: number) => {
   const n = Number.parseFloat(value ?? "");
   return Number.isFinite(n) ? n : fallback;
 };
-/** One layer's setting from the same edit an HTML element gets. */
-export function layerEdit(edit: ElementEdit): LayerEdit {
+/** The moment of the scene that an edited part shows at `ms`. */
+export function partTime(edit: ElementEdit, ms: number): number {
+  const late = Math.max(0, ms - number(edit.style?.["--layer-delay"], 0));
+  return edit.motion ? madeTime(edit.motion, stepped(edit.motion, late)) : late;
+}
+/** One layer's setting at `ms` from the same edit an HTML element gets. */
+export function layerEdit(edit: ElementEdit, ms = 0): LayerEdit {
   const style = edit.style ?? {},
-    t = edit.transform;
+    t = edit.transform,
+    pose = poseAt(edit.motion, ms),
+    delay = ms - partTime(edit, ms),
+    amount = Object.entries(edit.motion?.amount ?? {});
   const opacity = number(style.opacity, 1);
   return {
-    x: t?.x ?? 0,
-    y: t?.y ?? 0,
-    scaleX: t?.scaleX ?? 1,
-    scaleY: t?.scaleY ?? 1,
-    rotate: number(style.rotate, 0),
-    opacity: Math.min(1, Math.max(0, style.opacity?.trim().endsWith("%") ? opacity / 100 : opacity)),
+    x: (t?.x ?? 0) + pose.x,
+    y: (t?.y ?? 0) + pose.y,
+    scaleX: (t?.scaleX ?? 1) * pose.scaleX,
+    scaleY: (t?.scaleY ?? 1) * pose.scaleY,
+    rotate: number(style.rotate, 0) + pose.rotation,
+    opacity: Math.min(1, Math.max(0, style.opacity?.trim().endsWith("%") ? opacity / 100 : opacity)) * pose.opacity,
     hidden:
       edit.hidden ||
       style.display === "none" ||
@@ -136,7 +158,9 @@ export function layerEdit(edit: ElementEdit): LayerEdit {
     bend: style["--layer-bend"]
       ? Math.max(0, Math.min(4, number(style["--layer-bend"], 1)))
       : undefined,
-    delay: number(style["--layer-delay"], 0) || undefined,
+    delay: Math.abs(delay) < 0.01 ? undefined : delay,
+    clock: edit.motion?.time || edit.motion?.speed ? (at) => partTime(edit, at) : undefined,
+    amount: amount.length ? amount.map(([prop, a]) => [prop, a!.by, a!.around]) : undefined,
     above: style["--layer-above"] || undefined,
     below: style["--layer-below"] || undefined,
     unseen: style["-webkit-text-fill-color"] === "transparent" || undefined,

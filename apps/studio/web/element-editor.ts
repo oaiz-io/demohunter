@@ -13,12 +13,19 @@ export type Editable = { target: Target; label: string };
 type Draft = {
   target: Target;
   patch: ElementPatch;
+  /** Other parts that change with this one, in the same save. */
+  also?: Map<string, { target: Target; patch: ElementPatch }>;
   revision: string;
   version: number;
   label?: string;
   error?: string;
   busy?: boolean;
   timer?: ReturnType<typeof setTimeout>;
+};
+/** One moment of the selected part, in the hand. */
+export type PoseHold = {
+  start: { x: number; y: number; scaleX: number; scaleY: number; rotation: number };
+  set: (pose: Partial<PoseHold["start"]>) => void;
 };
 /** Rewriting one element's text in place, on the canvas. */
 type Inline = {
@@ -60,12 +67,36 @@ type Hooks = {
   editableOf: (node: Element) => Editable | undefined;
   /** Documents visible on the current frame, top-most first. */
   textLayers: () => Document[];
+  /** With "Only here" on: what a drag changes at the playhead. */
+  pose?: () => PoseHold | undefined;
 };
 const defaults = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
 /** A layer that the scene kit's stage draws (its invisible stand-in). */
 const isLayer = (node: Element | undefined): node is HTMLElement =>
   node?.localName === LAYER_TAG;
 const degrees = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
+/** A later change on top of an earlier one that is not saved yet. */
+function merged(old: ElementPatch, patch: ElementPatch): ElementPatch {
+  if (patch.reset) return { reset: true };
+  return {
+    ...old,
+    ...patch,
+    style: { ...old.style, ...patch.style },
+    transform:
+      patch.transform === null
+        ? null
+        : patch.transform || old.transform
+          ? { ...(old.transform ?? {}), ...patch.transform }
+          : undefined,
+    motion:
+      patch.motion === null
+        ? null
+        : patch.motion
+          ? { ...(old.motion === null ? CLEARED : old.motion), ...patch.motion }
+          : old.motion,
+  };
+}
+const CLEARED = { speed: null, time: null, amount: null, keys: null, fps: null };
 export class ElementEditor {
   selected?: Editable;
   private drafts = new Map<string, Draft>();
@@ -90,9 +121,11 @@ export class ElementEditor {
     turn: number;
     /** Page px → the target's own px. */
     unit: [number, number, number, number];
-    patch: ElementPatch;
+    draft?: Pick<Draft, "patch" | "also">;
     mode: string;
     changed: boolean;
+    /** The drag makes a pose at one moment, not a change for the whole scene. */
+    pose?: PoseHold;
   };
   private suppressClick = false;
   private inline?: Inline;
@@ -125,10 +158,11 @@ export class ElementEditor {
       <label data-on="layer">Delay (ms)<input id="element-delay" aria-label="Delay" type="number" min="-60000" max="60000" step="50" title="Later (+) or earlier (-) than the scene moves it"></label>
       <label data-on="bends">Bend (%)<input id="element-bend" aria-label="Bend" type="number" min="0" max="400" step="5" title="How much the picture bends: 100 is as authored, 0 is stiff"></label>
       <label data-on="dom">Width (px)<input id="element-width" aria-label="Element width" type="number" min="1" max="20000"></label><label data-on="dom">Height (px)<input id="element-height" aria-label="Element height" type="number" min="1" max="20000"></label></div>
+      <section id="motion-group" class="motion-group" aria-label="Motion" hidden></section>
       <div class="direct-actions" data-on="layer"><button type="button" id="element-forward">Bring forward</button><button type="button" id="element-back">Send back</button></div>
       <div class="direct-actions"><button type="button" id="element-hide">Hide</button><button type="button" id="element-remove">Remove</button><button type="button" id="element-reset">Reset edits</button></div>
       <p class="hint" data-on="dom">Drag to move. Drag a corner to resize. Hold Shift to keep proportions. Edits apply wherever this element appears.</p>
-      <p class="hint" data-on="layer">Drag to move, a corner to resize (Shift: free), the round handle to turn. Option-click selects what is behind. The scene keeps its motion; your edit lies on top, for the whole scene.</p>
+      <p class="hint" data-on="layer">Drag to move, a corner to resize (Shift: free), the round handle to turn. Option-click selects what is behind. The scene keeps its motion; your edit lies on top, for the whole scene, or with "Only here" (K) at this moment.</p>
       <div id="element-conflict" class="direct-conflict" hidden><p id="element-conflict-message" role="alert"></p><button type="button" id="element-keep">Apply my changes</button><button type="button" id="element-discard">Use saved version</button></div></form>
       <details class="direct-elements" open><summary>Elements <span id="direct-element-count"></span></summary><input id="direct-element-search" aria-label="Search editable elements" placeholder="Find or restore an element…"><div id="direct-elements-list"></div></details></div>`;
     this.outline = document.createElement("div");
@@ -322,26 +356,15 @@ export class ElementEditor {
         ) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          const t = this.currentEdit()?.transform ?? defaults,
+          const pose = this.hooks.pose?.(),
+            t = pose?.start ?? this.currentEdit()?.transform ?? defaults,
             step = event.shiftKey ? 10 : 1;
-          this.patch({
-            transform: {
-              x:
-                t.x +
-                (event.code === "ArrowRight"
-                  ? step
-                  : event.code === "ArrowLeft"
-                    ? -step
-                    : 0),
-              y:
-                t.y +
-                (event.code === "ArrowDown"
-                  ? step
-                  : event.code === "ArrowUp"
-                    ? -step
-                    : 0),
-            },
-          });
+          const to = {
+            x: t.x + step * (Number(event.code === "ArrowRight") - Number(event.code === "ArrowLeft")),
+            y: t.y + step * (Number(event.code === "ArrowDown") - Number(event.code === "ArrowUp")),
+          };
+          if (pose) pose.set(to);
+          else this.patch({ transform: to });
         }
       },
       true,
@@ -403,7 +426,8 @@ export class ElementEditor {
     const result = structuredClone(elements);
     let i = 0;
     for (const d of this.drafts.values())
-      patchElement(result, d.target, d.patch, `preview-${i++}`);
+      for (const { target, patch } of [d, ...(d.also?.values() ?? [])])
+        patchElement(result, target, patch, `preview-${i++}`);
     // The live element shows the typed text and reflows; the editor above it
     // draws the glyphs, so hide the element's own to avoid double text.
     const inline = this.inline;
@@ -431,6 +455,68 @@ export class ElementEditor {
     const current = this.hooks.bundle().revision;
     return this.lastSave?.from === current ? this.lastSave.to : current;
   }
+  /** A layer or element as it is now, with what is not saved yet. */
+  editOf(target: Target): ElementEdit | undefined {
+    return effectiveElementEdit(this.edits(), target);
+  }
+  /** Grows with every change that is not saved yet. */
+  get draftVersion(): string {
+    return [...this.drafts.values()].map((d) => d.version).join();
+  }
+  /** Change the motion of the selected part, and of parts that go with it. */
+  patchMotion(changes: { target: Target; patch: ElementPatch }[], immediately = true): void {
+    const [own, ...others] = changes;
+    if (own) this.patchTarget(own.target, own.patch, immediately, undefined, others);
+  }
+  /** While something is dragged nothing is saved. `drop` saves, `cancel`
+   * brings back what was there. */
+  hold(target: Target): { drop: () => void; cancel: () => void } {
+    const key = elementKey(target),
+      before = this.keep(key);
+    this.held = key;
+    this.grip = this.baseRevision();
+    const timer = this.drafts.get(key)?.timer;
+    if (timer) clearTimeout(timer);
+    return {
+      drop: () => {
+        this.held = undefined;
+        if (this.drafts.has(key)) void this.flush(key);
+      },
+      cancel: () => {
+        this.held = undefined;
+        this.putBack(key, before);
+      },
+    };
+  }
+  /** Something is in the hand. */
+  get holding(): boolean {
+    return !!this.gesture?.changed || !!this.held;
+  }
+  private held?: string;
+  /** The revision that a drag began with: what others save meanwhile is a
+   * conflict, not something to write over. */
+  private grip?: string;
+  private inHand(key: string): boolean {
+    return this.held === key || this.gesture?.key === key;
+  }
+  private keep(key: string): Pick<Draft, "patch" | "also"> | undefined {
+    const d = this.drafts.get(key);
+    return d && { patch: structuredClone(d.patch), also: structuredClone(d.also) };
+  }
+  private putBack(key: string, before: Pick<Draft, "patch" | "also"> | undefined): void {
+    const d = this.drafts.get(key);
+    if (d) {
+      if (d.timer) clearTimeout(d.timer);
+      d.version++;
+      if (!before) this.drafts.delete(key);
+      else {
+        Object.assign(d, before);
+        if (!d.error) d.timer = setTimeout(() => void this.flush(key), 350);
+      }
+    }
+    this.hooks.update();
+    this.refresh();
+  }
   private currentEdit() {
     return (
       this.selected && effectiveElementEdit(this.edits(), this.selected.target)
@@ -445,6 +531,7 @@ export class ElementEditor {
     patch: ElementPatch,
     immediately = false,
     base?: { revision: string; label: string },
+    others: { target: Target; patch: ElementPatch }[] = [],
   ): void {
     const key = elementKey(target);
     let d = this.drafts.get(key);
@@ -452,28 +539,21 @@ export class ElementEditor {
       d = {
         target,
         patch: {},
-        revision: base?.revision ?? this.baseRevision(),
+        revision: base?.revision ?? (this.inHand(key) ? this.grip : undefined) ?? this.baseRevision(),
         version: 0,
         label: base?.label,
       };
       this.drafts.set(key, d);
     }
-    d.patch = patch.reset
-      ? { reset: true }
-      : {
-          ...d.patch,
-          ...patch,
-          style: { ...d.patch.style, ...patch.style },
-          transform:
-            patch.transform === null
-              ? null
-              : patch.transform || d.patch.transform
-                ? { ...(d.patch.transform ?? {}), ...patch.transform }
-                : undefined,
-        };
+    d.patch = merged(d.patch, patch);
+    for (const other of others) {
+      d.also ??= new Map();
+      const known = d.also.get(elementKey(other.target));
+      d.also.set(elementKey(other.target), { target: other.target, patch: merged(known?.patch ?? {}, other.patch) });
+    }
     d.version++;
     if (d.timer) clearTimeout(d.timer);
-    if (!d.error && !this.gesture)
+    if (!d.error && !this.gesture && this.held !== key)
       d.timer = setTimeout(() => void this.flush(key), immediately ? 0 : 350);
     this.hooks.update();
     this.refresh();
@@ -488,6 +568,7 @@ export class ElementEditor {
   private landed(from: string, to: string): void {
     for (const pending of this.drafts.values())
       if (pending.revision === from) pending.revision = to;
+    if (this.grip === from) this.grip = to;
     this.lastSave = { from, to };
     // A Tab-chained editor opened before this save landed has the old
     // base revision; without this its own save would report a conflict.
@@ -512,17 +593,19 @@ export class ElementEditor {
     this.queue = this.queue
       .then(async () => {
         const draft = this.drafts.get(key);
-        if (!draft || draft.error) return;
+        // What is in the hand is saved when it is let go.
+        if (!draft || draft.error || this.inHand(key)) return;
         if (draft.timer) clearTimeout(draft.timer);
         const version = draft.version,
           revision = draft.revision,
-          patch = structuredClone(draft.patch);
+          patch = structuredClone(draft.patch),
+          also = draft.also && structuredClone([...draft.also.values()]);
         draft.busy = true;
         this.refresh();
         try {
           const result = await this.hooks.api<{ revision: string }>(
             "/api/element-edit",
-            { revision, target: draft.target, patch },
+            { revision, target: draft.target, patch, ...(also?.length ? { also } : {}) },
           );
           this.landed(revision, result.revision);
           if (draft.version === version) this.drafts.delete(key);
@@ -548,7 +631,8 @@ export class ElementEditor {
           if (
             this.drafts.get(key) === draft &&
             !draft.error &&
-            draft.version !== version
+            draft.version !== version &&
+            !this.inHand(key)
           )
             draft.timer = setTimeout(() => void this.flush(key), 0);
         }
@@ -805,7 +889,7 @@ export class ElementEditor {
     this.suppressClick = false;
     return value;
   }
-  begin(event: PointerEvent, mode = "move"): void {
+  begin(event: PointerEvent, mode = "move", pose = this.hooks.pose?.()): void {
     const rect = this.rect();
     if (!rect || !this.selected || event.button !== 0 || this.root.hidden)
       return;
@@ -813,7 +897,8 @@ export class ElementEditor {
     const d = this.draft(),
       node = this.node();
     this.gesture = {
-      turn: degrees(this.currentEdit()?.style?.rotate),
+      pose,
+      turn: pose ? pose.start.rotation : degrees(this.currentEdit()?.style?.rotate),
       unit: isLayer(node)
         ? (stageOf(this.hooks.frame(node))?.unit(node.dataset.layer!) ?? [1, 0, 0, 1])
         : [1, 0, 0, 1],
@@ -825,11 +910,14 @@ export class ElementEditor {
       box: rect.box,
       scaleX: rect.scaleX,
       scaleY: rect.scaleY,
-      transform: { ...(this.currentEdit()?.transform ?? defaults) },
-      patch: structuredClone(d?.patch ?? {}),
+      transform: pose
+        ? { x: pose.start.x, y: pose.start.y, scaleX: pose.start.scaleX, scaleY: pose.start.scaleY }
+        : { ...(this.currentEdit()?.transform ?? defaults) },
+      draft: this.keep(elementKey(this.selected.target)),
       mode,
       changed: false,
     };
+    this.grip = this.baseRevision();
     if (d?.timer) clearTimeout(d.timer);
     canvas.tabIndex = -1;
     canvas.focus({ preventScroll: true });
@@ -860,6 +948,11 @@ export class ElementEditor {
       let turn =
         g.turn + angle(event.clientX, event.clientY) - angle(g.startX, g.startY);
       turn = event.shiftKey ? Math.round(turn / 15) * 15 : Math.round(turn * 2) / 2;
+      if (g.pose) {
+        g.pose.set({ rotation: g.turn + ((((turn - g.turn + 180) % 360) + 360) % 360) - 180 });
+        event.preventDefault();
+        return;
+      }
       turn = ((((turn + 180) % 360) + 360) % 360) - 180;
       this.patchTarget(g.target, {
         style: { rotate: turn ? `${turn}deg` : null },
@@ -867,6 +960,10 @@ export class ElementEditor {
       event.preventDefault();
       return;
     }
+    const write = () => {
+      if (!g.pose) this.patchTarget(g.target, { transform: t });
+      else g.pose.set(g.mode === "move" ? { x: t.x, y: t.y } : t);
+    };
     if (g.mode === "move") shift(dx, dy);
     else {
       const west = g.mode.includes("w"),
@@ -894,7 +991,7 @@ export class ElementEditor {
       t.scaleY = Math.min(20, g.transform.scaleY * ry);
       // CSS scales around the authored origin. Correct the translation so the
       // opposite visible corner stays still, including authored transforms.
-      this.patchTarget(g.target, { transform: t });
+      write();
       const next = this.rect();
       if (next) {
         const anchorX = west ? g.box.right : g.box.left,
@@ -905,7 +1002,7 @@ export class ElementEditor {
         );
       }
     }
-    this.patchTarget(g.target, { transform: t });
+    write();
     event.preventDefault();
   }
   private end(event: PointerEvent): void {
@@ -922,21 +1019,11 @@ export class ElementEditor {
     const g = this.gesture;
     if (!g) return;
     this.gesture = undefined;
-    const d = this.drafts.get(g.key);
-    if (d) {
-      if (d.timer) clearTimeout(d.timer);
-      d.patch = g.patch;
-      d.version++;
-      if (!Object.keys(g.patch).length) this.drafts.delete(g.key);
-    }
     const canvas = document.querySelector<HTMLElement>("#select-layer")!;
     if (canvas.hasPointerCapture(g.pointer))
       canvas.releasePointerCapture(g.pointer);
-    if (d && Object.keys(g.patch).length && !d.error)
-      d.timer = setTimeout(() => void this.flush(g.key), 350);
     this.suppressClick = g.changed;
-    this.hooks.update();
-    this.refresh();
+    this.putBack(g.key, g.draft);
   }
   // Inline text editing ------------------------------------------------------
   /**

@@ -372,21 +372,34 @@ export class ReplayWorkspace {
     expectedRevision: string,
     target: Target,
     patch: ElementPatch,
+    /** Parts that change with it, as one step to undo. */
+    also: { target: Target; patch: ElementPatch }[] = [],
   ) {
-    target = targetSchema.parse(target);
-    patch = elementPatchSchema.parse(patch);
-    if (target.ref) this.element(target.ref);
-    if (target.scene) await safeFile(this.dir, target.scene);
-    if (layerName(target.selector) !== undefined && patch.style?.color && !hexColor(patch.style.color))
-      throw new Error("The colour of a drawn layer is #rrggbb or rgb(r, g, b).");
+    const changes = [{ target, patch }, ...also].map((c) => ({
+      target: targetSchema.parse(c.target),
+      patch: elementPatchSchema.parse(c.patch),
+    }));
+    for (const { target, patch } of changes) {
+      if (target.ref) this.element(target.ref);
+      if (target.scene) await safeFile(this.dir, target.scene);
+      if (patch.motion && !target.scene)
+        throw new Error("Only a part of a scene page has a motion to change. For a recorded element use an animation.");
+      if (patch.motion?.amount && layerName(target.selector) === undefined)
+        throw new Error("The amount of motion can be set for a layer of the kit's stage only. Change the page's own animation.");
+      if (layerName(target.selector) !== undefined && patch.style?.color && !hexColor(patch.style.color))
+        throw new Error("The colour of a drawn layer is #rrggbb or rgb(r, g, b).");
+    }
+    const first = changes[0]!;
     return this.change(
       expectedRevision,
-      `${patch.reset ? "Reset" : patch.hidden ? "Hide" : "Edit"} ${target.ref ?? target.selector ?? "element"}`,
+      `${first.patch.reset ? "Reset" : first.patch.hidden ? "Hide" : first.patch.motion !== undefined ? "Change the motion of" : "Edit"} ${first.target.ref ?? layerName(first.target.selector) ?? first.target.selector ?? "element"}`,
       (draft) => {
-        const id = target.ref
-          ? `edit-${target.ref}`
-          : `edit-${createHash("sha256").update(elementKey(target)).digest("hex").slice(0, 16)}`;
-        patchElement(draft.edits.elements, target, patch, id);
+        for (const { target, patch } of changes) {
+          const id = target.ref
+            ? `edit-${target.ref}`
+            : `edit-${createHash("sha256").update(elementKey(target)).digest("hex").slice(0, 16)}`;
+          patchElement(draft.edits.elements, target, patch, id);
+        }
       },
     );
   }
@@ -463,7 +476,11 @@ export class ReplayWorkspace {
             shift(entry);
           for (const bed of edits.audio?.music ?? []) shift(bed, true);
           for (const cue of edits.audio?.sfx ?? []) cue.atMs = inScene(cue.atMs);
-          for (const thread of comments.threads) thread.timeMs = inScene(thread.timeMs);
+          for (const thread of comments.threads) {
+            const long = thread.endMs === undefined ? undefined : thread.endMs - thread.timeMs;
+            thread.timeMs = inScene(thread.timeMs, long);
+            if (long !== undefined) thread.endMs = thread.timeMs + long;
+          }
         }
         Object.assign(item, patch);
         if (patch.title === "") delete item.title;
@@ -475,6 +492,8 @@ export class ReplayWorkspace {
     elementRef?: string;
     target?: Target;
     timeMs: number;
+    /** With timeMs as its start: the stretch of film that is meant. */
+    endMs?: number;
     body: string;
     author?: string;
   }) {
@@ -492,6 +511,7 @@ export class ReplayWorkspace {
           elementRef: input.elementRef,
           ...(input.target ? { target: input.target } : {}),
           timeMs: input.timeMs,
+          ...(input.endMs !== undefined && input.endMs > input.timeMs ? { endMs: input.endMs } : {}),
           body: input.body,
           author: input.author ?? mutationAuthor.getStore()?.actor ?? "You",
           status: "open",

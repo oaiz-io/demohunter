@@ -1,7 +1,9 @@
 import { clipStart, isScene } from "../timeline-math.js";
 import type { ReplayBundle } from "../model.js";
 import { projectUrl } from "./transport.js";
-import { effectiveElementEdit, elementKey, layerEdit, type ElementEdit, type LayerEdit } from "../element-edit-core.js";
+import { effectiveElementEdit, elementKey, layerEdit, partTime, type ElementEdit, type LayerEdit } from "../element-edit-core.js";
+import { poseAt, type Samples } from "../motion-edit.js";
+import type { Target } from "../model.js";
 
 /** A sound a scene page declares with `<audio data-start="1.2">`. */
 export type SceneCue = {
@@ -98,14 +100,15 @@ export class SceneLayer {
 
   /** Bring a page to its time, with the edits to its drawn layers. */
   private show(iframe: HTMLIFrameElement, localMs: number): Promise<unknown>[] {
-    const stage = stageOf(iframe);
+    const stage = stageOf(iframe),
+      edits = this.edits();
     if (stage)
       try {
-        stage.edit(layerEdits(iframe, this.edits()));
+        stage.edit(layerEdits(iframe, edits, localMs));
       } catch (error) {
         (iframe.contentWindow as Window & typeof globalThis).reportError(error);
       }
-    return seekDocument(iframe, localMs);
+    return seekDocument(iframe, localMs, retimed(iframe, edits.elements));
   }
 
   /** The drawn layers of the page under a point, the top one first; undefined
@@ -544,6 +547,103 @@ export class SceneLayer {
     await Promise.all(this.settling);
   }
 
+  /** The part's moment of the film, in its own page's time. */
+  localTime(node: Element): number | undefined {
+    const layer = this.layerOf(node);
+    return layer && Math.max(0, this.lastPosition - layer.startMs);
+  }
+  private layerOf(node: Element): Layer | undefined {
+    return [...this.layers.values()].find((l) => l.iframe.contentDocument === node.ownerDocument);
+  }
+  /** Read how a part moves, from the page itself. */
+  motionOf(
+    node: Element,
+    target: Target,
+    /** Runs `read` on the page without the edits that are written on it. */
+    bare: (read: () => void) => void = (read) => read(),
+  ): PartMotion | undefined {
+    const layer = this.layerOf(node);
+    if (!layer?.ready) return;
+    const { iframe, startMs } = layer,
+      // An overlay may be written to end long after the film.
+      lengthMs = Math.min(layer.endMs, this.lastTotal) - startMs;
+    if (!(lengthMs > 0)) return;
+    const // Two samples to a step of a part that moves on twos.
+      step = Math.max(1000 / 24, lengthMs / MOST_SAMPLES),
+      times = Array.from({ length: Math.floor(lengthMs / step + 1e-6) + 1 }, (_, i) => i * step);
+    const { elements } = this.edits(),
+      // What a hand adds on top is not a part of how it moves.
+      without = elements.map((e) => {
+        if (e.target.scene !== layer.src || (!e.motion?.keys && !e.transform && !e.style?.rotate)) return e;
+        const { rotate: _, ...style } = e.style ?? {};
+        return { ...e, transform: undefined, style, motion: e.motion && { ...e.motion, keys: undefined } };
+      });
+    const drawn = node.localName === LAYER_TAG,
+      base = { lengthMs, startMs, step, drawn };
+    if (drawn) {
+      const name = (node as HTMLElement).dataset.layer!,
+        stage = stageOf(iframe);
+      if (!stage?.motion) return { ...base, name, all: {}, path: [], old: true };
+      const plain = stage.motion(name, times, (ms) => layerEdits(iframe, { elements: without, moves: [] }, ms));
+      if (!plain) return;
+      const posed = without.some((e, i) => e !== elements[i]) ? stage.motion(name, times, (ms) => layerEdits(iframe, { elements, moves: [] }, ms)) : plain;
+      return {
+        ...base,
+        name,
+        all: Object.fromEntries(Object.entries(plain.all).map(([n, s]) => [n, { step, ...s }])),
+        close: closeUp(plain.all[name], step, (at) => stage.motion!(name, at, (ms) => layerEdits(iframe, { elements: without, moves: [] }, ms))?.all[name]),
+        path: posed?.path ?? [],
+      };
+    }
+    // An element of the page: its animations, and those of what it is in.
+    const doc = node.ownerDocument,
+      others = retimed(iframe, elements),
+      now = this.localTime(node)!,
+      edit = effectiveElementEdit(elements, target);
+    const shown: boolean[] = [],
+      values: Samples["values"] = { x: [], y: [], scale: [], rotation: [], opacity: [] },
+      path: PathPoint[] = [];
+    const middle = () => {
+      const r = node.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, on: r.width > 0 && r.height > 0, size: r.width * r.height };
+    };
+    const seen = middle(),
+      still = poseAt(edit?.motion, now);
+    bare(() => {
+      try {
+        seekAnimations(doc, now, others);
+        // Where a hand put it, for all of its path.
+        const made = middle(),
+          offset = made.on && seen.on ? [seen.x - made.x - still.x, seen.y - made.y - still.y] : [0, 0];
+        const style = doc.defaultView!.getComputedStyle(node);
+        // When it is the largest: there what it stands in is open.
+        let rest = now,
+          largest = 0;
+        for (const ms of times) {
+          seekAnimations(doc, ms, others);
+          const all = middle(),
+            pose = poseAt(edit?.motion, ms),
+            opacity = Number(style.opacity);
+          shown.push(all.on && style.visibility !== "hidden" && opacity > 0.001);
+          values.opacity!.push(opacity);
+          path.push(shown.at(-1) ? [all.x + offset[0]! + pose.x, all.y + offset[1]! + pose.y] : null);
+          if (shown.at(-1) && all.size > largest * 1.001) [largest, rest] = [all.size, ms];
+        }
+        // Its own motion: what it stands in rests meanwhile.
+        for (const ms of times) {
+          seekAnimations(doc, ms, others, { node, at: rest });
+          const { x, y } = middle(),
+            m = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform);
+          for (const [k, v] of [["x", x], ["y", y], ["scale", Math.hypot(m.a, m.b)], ["rotation", (Math.atan2(m.b, m.a) * 180) / Math.PI]] as const)
+            values[k]!.push(v);
+        }
+      } finally {
+        seekAnimations(doc, now, others);
+      }
+    });
+    return { ...base, name: "", all: { "": { step, shown, values } }, path };
+  }
+
   /** What is where in the frame shown now: the stage's layers and the page
    * elements with an id or data-track. For `studio measure`. */
   objects(): SceneObject[] {
@@ -618,6 +718,31 @@ type Stage = {
   /** Page px → the layer's own x, y: a 2×2 matrix. */
   unit(name: string): [number, number, number, number];
   neighbour(name: string, way: 1 | -1): string | undefined;
+  /** Absent in copies of the kit from before motion could be edited. */
+  motion?(
+    name: string,
+    times: number[],
+    editsAt: (ms: number) => Record<string, LayerEdit>,
+  ): { all: Record<string, Omit<Samples, "step">>; path: PathPoint[] } | undefined;
+};
+type PathPoint = [number, number] | null;
+/** How a part of a page moves, sampled over its scene. */
+export type PartMotion = {
+  lengthMs: number;
+  /** Where its scene (or overlay) starts in the film. */
+  startMs: number;
+  name: string;
+  /** Its own values, without the poses made by hand; of a drawn page, those of
+   * every other layer too. */
+  all: Record<string, Samples>;
+  /** Page pixels, one for each sample, with the poses. */
+  path: PathPoint[];
+  step: number;
+  /** A stretch of the part's own values at 24 frames, when `step` is longer. */
+  close?: Samples;
+  drawn: boolean;
+  /** The film's kit is too old for this. */
+  old?: boolean;
 };
 export const LAYER_TAG = "stage-layer";
 export const layerSelector = (name: string) =>
@@ -633,6 +758,7 @@ export function stageOf(iframe: HTMLIFrameElement | undefined): Stage | undefine
 function layerEdits(
   iframe: HTMLIFrameElement,
   { elements, moves }: SceneEdits,
+  localMs: number,
 ): Record<string, LayerEdit> {
   const found: Record<string, LayerEdit> = {};
   const src = iframe.dataset.src;
@@ -652,7 +778,7 @@ function layerEdits(
     elements.map((edit) => [elementKey(edit.target), edit.target]),
   ).values())
     for (const name of names(target))
-      found[name] = layerEdit(effectiveElementEdit(elements, target)!);
+      found[name] = layerEdit(effectiveElementEdit(elements, target)!, localMs);
   for (const move of moves)
     for (const name of names(move.target)) {
       const e = (found[name] ??= layerEdit({ id: "move", target: move.target }));
@@ -666,6 +792,8 @@ function layerEdits(
   return found;
 }
 
+/** A long scene is sampled at longer steps. */
+const MOST_SAMPLES = 480;
 /** Export and screenshots: every video frame counts. The live preview skips
  * seeks shorter than a frame, which it could not show in time anyway. */
 const exact = new URLSearchParams(location.search).get("render") === "1";
@@ -730,10 +858,92 @@ function canvasesOf(iframe: HTMLIFrameElement): HTMLCanvasElement[] {
   return [...new Set([...(iframe.contentDocument?.querySelectorAll("canvas") ?? []), ...kept])];
 }
 
+type Retimed = { node: Element; edit: ElementEdit };
+/** The page elements whose motion has another time, the outer ones first. */
+function retimed(iframe: HTMLIFrameElement, elements: ElementEdit[]): Retimed[] {
+  const found: Retimed[] = [];
+  for (const { target } of elements.filter((e) => e.motion && e.target.scene === iframe.dataset.src)) {
+    const edit = effectiveElementEdit(elements, target)!;
+    if (!edit.motion?.time && !edit.motion?.speed && !edit.motion?.fps) continue;
+    try {
+      for (const node of iframe.contentDocument!.querySelectorAll(target.selector!))
+        if (node.localName !== LAYER_TAG) found.push({ node, edit });
+    } catch {
+      // A selector that this page cannot read changes nothing.
+    }
+  }
+  const depth = (node: Node | null) => {
+    let n = 0;
+    for (; node; node = node.parentNode) n++;
+    return n;
+  };
+  return found.map((f) => ({ ...f, depth: depth(f.node) })).sort((a, b) => a.depth - b.depth);
+}
+/** The animations of each page. The browser forgets one that is past its end
+ * and does not fill, but an earlier moment needs it again. */
+const known = new WeakMap<Document, Set<Animation>>();
+/** CSS and Web Animations of a page to a moment. */
+function seekAnimations(
+  doc: Document,
+  localMs: number,
+  others: Retimed[],
+  /** What is not in this element stays at another moment. */
+  only?: { node: Element; at: number },
+): void {
+  const running = doc.getAnimations(),
+    css = (doc.defaultView as (Window & typeof globalThis) | null)?.CSSAnimation;
+  let all = known.get(doc);
+  // One that the page starts later, from its own seek, is the page's to keep.
+  if (!all) known.set(doc, (all = new Set(running)));
+  else for (const animation of running) if (css && animation instanceof css) all.add(animation);
+  for (const animation of new Set([...all, ...running])) {
+    const on = (animation.effect as KeyframeEffect | null)?.target;
+    // Cancelled, or its element is gone: the page took it away.
+    if (animation.playState === "idle" || (on && !on.isConnected)) {
+      all.delete(animation);
+      continue;
+    }
+    if (animation.playState !== "paused") {
+      animation.pause();
+      animation.persist();
+    }
+    const at = only && !(on && only.node.contains(on)) ? only.at : localMs,
+      own = on && others.findLast(({ node }) => node.contains(on));
+    animation.currentTime = own ? partTime(own.edit, at) : at;
+  }
+}
+/** Two seconds of a long scene at 24 frames, where the part changes the most:
+ * what moves on steps cannot be seen in samples that lie further apart. */
+function closeUp(
+  found: { shown: boolean[]; values: Record<string, number[]> } | undefined,
+  step: number,
+  read: (times: number[]) => { shown: boolean[]; values: Record<string, number[]> } | undefined,
+): Samples | undefined {
+  const frame = 1000 / 24;
+  if (!found || step <= frame + 0.01) return;
+  const n = found.shown.length,
+    wide = Math.max(1, Math.round(2000 / step));
+  let best = 0,
+    most = 0;
+  for (let i = 0; i < n; i += wide) {
+    let sum = 0;
+    for (const list of Object.values(found.values))
+      for (let k = i + 1; k < Math.min(n, i + wide); k++)
+        if (found.shown[k] && found.shown[k - 1] && Math.abs(list[k]! - list[k - 1]!) > 1e-6) sum++;
+    if (sum > most) [most, best] = [sum, i];
+  }
+  if (!most) return;
+  const from = Math.round((best * step) / (2 * frame)) * 2,
+    seen = read(Array.from({ length: 49 }, (_, i) => (from + i) * frame).filter((ms) => ms <= (n - 1) * step));
+  return seen && { step: frame, ...seen };
+}
+
 /** Bring a page to a local time. Returns what the picture still waits for. */
 function seekDocument(
   iframe: HTMLIFrameElement,
   localMs: number,
+  /** Elements whose own animations are at another moment. */
+  others: Retimed[] = [],
 ): Promise<unknown>[] {
   const waits: Promise<unknown>[] = [];
   const doc = iframe.contentDocument,
@@ -741,13 +951,7 @@ function seekDocument(
       | (Window & { demohunterScene?: { seek?: (ms: number) => unknown } })
       | null;
   if (!doc || !win) return waits;
-  for (const animation of doc.getAnimations()) {
-    if (animation.playState !== "paused") {
-      animation.pause();
-      animation.persist();
-    }
-    animation.currentTime = localMs;
-  }
+  seekAnimations(doc, localMs, others);
   doc.querySelectorAll<HTMLMediaElement>("video").forEach((video) => {
     if (!video.paused) video.pause();
     const target = localMs / 1000 + INTO_FRAME_S;

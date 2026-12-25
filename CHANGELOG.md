@@ -4,6 +4,21 @@ All notable changes to DemoHunter are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+The changes are in Studio. The `demohunter` npm package has the same code as 0.2.0.
+
+### Added
+
+- DemoHunter Studio (alpha): **edit how a part moves**. Select a part of a scene: drag its moves in time, stretch them, bend its path, change speed, amount and easing, or make a pose for one moment ("Only here", `K`). It works for layers of a drawn scene and for elements with a CSS or Web animation, and the scene's code stays as it is. Agents do the same with `motion` in `apply_element_edit`. Films made before need `studio kit <project> --refresh-kit` once.
+- DemoHunter Studio (alpha): a note on a move knows the stretch of film that it is about.
+
+### Fixed
+
+- DemoHunter Studio (alpha): a layer with a **Delay** stays on its parent. Before, a jointed part could come loose or disappear for a moment.
+- DemoHunter Studio (alpha): an export or a screenshot could wait for nothing at the start, in about 1 of 50 page loads.
+- DemoHunter Studio (alpha): a quick second ⌘Z undoes the edit before, instead of a conflict message.
+
 ## [0.2.1] - 2026-12-25
 
 The fix is in Studio. The `demohunter` npm package has the same code as 0.2.0.
@@ -69,7 +84,8 @@ Initial public release.
 - OpenAI narration with deterministic local cache, atomic writes, sha256 integrity, and offline reuse.
 - Portable Zod-validated `manifest.json` for downstream consumers.
 
-[Unreleased]: https://github.com/oaiz-io/demohunter/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/oaiz-io/demohunter/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/oaiz-io/demohunter/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/oaiz-io/demohunter/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/oaiz-io/demohunter/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oaiz-io/demohunter/releases/tag/v0.1.0

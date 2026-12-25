@@ -220,6 +220,53 @@ export const elementTransformSchema = z
     scaleY: z.number().finite().min(0.05).max(20).default(1),
   })
   .strict();
+/** Easing names of the scene kit (scene-kit/move.js). */
+export const motionEases = ["linear", "out", "soft", "in", "inOut", "sine", "anticipate", "over", "drop", "hold", "flow"] as const;
+const rising = (keys: readonly (readonly [number, ...unknown[]])[]) =>
+  keys.every((key, i) => !i || key[0] >= keys[i - 1]![0]);
+const RISING = "Keys need rising times.";
+/** The longest scene at the slowest speed. */
+const motionMs = ms.max(12_000_000);
+/** `[ms, value]` or `[ms, value, ease]`: the ease is how it arrives there. */
+const motionKeys = (value: z.ZodNumber) =>
+  z
+    .array(z.union([z.tuple([motionMs, value]), z.tuple([motionMs, value, z.enum(motionEases)])]))
+    .min(1)
+    .max(200)
+    .refine(rising, RISING);
+const place = z.number().finite().min(-100000).max(100000);
+const share = z.number().finite().min(0).max(20);
+const amount = z.object({ by: z.number().finite().min(-20).max(20), around: place }).strict();
+/** How a part of a scene moves, on top of what the scene does. Times are the
+ * scene's own ms. The maths is in motion-edit.ts. */
+export const motionSchema = z
+  .object({
+    /** All of its motion faster (2) or slower (0.5), from the scene's start. */
+    speed: z.number().finite().min(0.05).max(20).optional(),
+    /** `[ms, madeMs, ease?]`: at `ms`, show it as it was made at `madeMs`. */
+    time: motionKeys(motionMs).optional(),
+    /** How far it moves from a resting value: 1 as made, 0 not at all. */
+    amount: z
+      .object({
+        x: amount, y: amount, z: amount, scale: amount, scaleX: amount, scaleY: amount,
+        skew: amount, rotation: amount, rotX: amount, rotY: amount,
+      })
+      .partial()
+      .strict()
+      .optional(),
+    /** Poses on top: x, y and rotation are added, the others multiplied. */
+    keys: z
+      .object({
+        x: motionKeys(place), y: motionKeys(place), rotation: motionKeys(place),
+        scaleX: motionKeys(share), scaleY: motionKeys(share), opacity: motionKeys(share),
+      })
+      .partial()
+      .strict()
+      .optional(),
+    /** Steps a second (12: on twos), when the part moves like that. */
+    fps: z.number().finite().min(1).max(60).optional(),
+  })
+  .strict();
 export const editsSchema = z
   .object({
     clips: z.array(clipSchema).min(1),
@@ -233,8 +280,10 @@ export const editsSchema = z
             hidden: z.boolean().optional(),
             style: z.record(z.string(), z.string()).optional(),
             transform: elementTransformSchema.optional(),
+            motion: motionSchema.optional(),
           })
-          .strict(),
+          .strict()
+          .refine((e) => !e.motion || !!e.target.scene, "Only a part of a scene page has a motion to change."),
       )
       .default([]),
     camera: z
@@ -358,6 +407,8 @@ export const commentsSchema = z
             .refine((t) => !!t.scene, "Give a scene target, or an elementRef.")
             .optional(),
           timeMs: ms,
+          /** With timeMs as its start: the stretch of film that is meant. */
+          endMs: ms.optional(),
           body: z.string().trim().min(1).max(10000),
           author: z.string().trim().min(1).max(100),
           status: z.enum(["open", "resolved"]),

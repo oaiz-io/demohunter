@@ -48,6 +48,10 @@
             "type": "number",
             "minimum": 0
           },
+          "endMs": {
+            "type": "number",
+            "minimum": 0
+          },
           "body": {
             "type": "string",
             "minLength": 1,

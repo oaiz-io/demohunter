@@ -154,6 +154,589 @@
               }
             },
             "additionalProperties": false
+          },
+          "motion": {
+            "type": "object",
+            "properties": {
+              "speed": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 20
+              },
+              "time": {
+                "minItems": 1,
+                "maxItems": 200,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 12000000
+                        },
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 12000000
+                        }
+                      ]
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 12000000
+                        },
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 12000000
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "linear",
+                            "out",
+                            "soft",
+                            "in",
+                            "inOut",
+                            "sine",
+                            "anticipate",
+                            "over",
+                            "drop",
+                            "hold",
+                            "flow"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "amount": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "y": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "z": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "scale": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "scaleX": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "scaleY": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "skew": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "rotation": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "rotX": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  },
+                  "rotY": {
+                    "type": "object",
+                    "properties": {
+                      "by": {
+                        "type": "number",
+                        "minimum": -20,
+                        "maximum": 20
+                      },
+                      "around": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000
+                      }
+                    },
+                    "required": ["by", "around"],
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "keys": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            }
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "linear",
+                                "out",
+                                "soft",
+                                "in",
+                                "inOut",
+                                "sine",
+                                "anticipate",
+                                "over",
+                                "drop",
+                                "hold",
+                                "flow"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "y": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            }
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "linear",
+                                "out",
+                                "soft",
+                                "in",
+                                "inOut",
+                                "sine",
+                                "anticipate",
+                                "over",
+                                "drop",
+                                "hold",
+                                "flow"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "rotation": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            }
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": -100000,
+                              "maximum": 100000
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "linear",
+                                "out",
+                                "soft",
+                                "in",
+                                "inOut",
+                                "sine",
+                                "anticipate",
+                                "over",
+                                "drop",
+                                "hold",
+                                "flow"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "scaleX": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            }
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "linear",
+                                "out",
+                                "soft",
+                                "in",
+                                "inOut",
+                                "sine",
+                                "anticipate",
+                                "over",
+                                "drop",
+                                "hold",
+                                "flow"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "scaleY": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            }
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "linear",
+                                "out",
+                                "soft",
+                                "in",
+                                "inOut",
+                                "sine",
+                                "anticipate",
+                                "over",
+                                "drop",
+                                "hold",
+                                "flow"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "opacity": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            }
+                          ]
+                        },
+                        {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 12000000
+                            },
+                            {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "linear",
+                                "out",
+                                "soft",
+                                "in",
+                                "inOut",
+                                "sine",
+                                "anticipate",
+                                "over",
+                                "drop",
+                                "hold",
+                                "flow"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "fps": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 60
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": ["id", "target"],
