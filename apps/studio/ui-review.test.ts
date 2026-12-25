@@ -470,20 +470,28 @@ test("script segments: readable remove labels, confirm before dropping unsaved t
   });
 }, 60000);
 
-test("motion audio: a cue at 0 ms plays from the start; rewritten music reloads", () => {
+/** A stand-in for the browser's Audio; `lengths`: seconds by part of the name. */
+function fakeAudio(lengths: Record<string, number> = {}, loaded = true) {
   const g = globalThis as any;
   const saved = { Audio: g.Audio, location: g.location };
-  const made: { src: string; played: number }[] = [];
-  g.location = { pathname: "/", href: "http://localhost/" };
-  g.Audio = class {
+  const made: any[] = [];
+  class Player {
     paused = true;
     volume = 1;
     currentTime = 0;
-    duration = 60;
     preload = "";
     played = 0;
+    readyState = loaded ? 4 : 0;
+    listeners: Record<string, () => void> = {};
     constructor(public src: string) {
       made.push(this);
+    }
+    get duration() {
+      if (!this.readyState) return NaN;
+      return Object.entries(lengths).find(([name]) => this.src.includes(name))?.[1] ?? 60;
+    }
+    addEventListener(name: string, run: () => void) {
+      this.listeners[name] = run;
     }
     play() {
       this.played++;
@@ -494,9 +502,27 @@ test("motion audio: a cue at 0 ms plays from the start; rewritten music reloads"
       this.paused = true;
     }
     cloneNode() {
-      return this;
+      return new Player(this.src);
     }
+  }
+  g.location = { pathname: "/", href: "http://localhost/" };
+  g.Audio = Player;
+  return {
+    made,
+    of: (name: string) => made.filter((a) => a.src.includes(name)),
+    sounding: () => made.filter((a) => !a.paused),
+    /** Leave no trace: other tests share this process. */
+    restore() {
+      for (const [name, value] of Object.entries(saved))
+        if (value === undefined) delete g[name];
+        else g[name] = value;
+    },
   };
+}
+const settle = () => new Promise<void>((done) => queueMicrotask(done));
+
+test("motion audio: a cue at 0 ms plays from the start; rewritten music reloads", async () => {
+  const fake = fakeAudio({ "pop.wav": 0.1 });
   try {
     const bundle = fixture();
     bundle.assetsRevision = "one";
@@ -515,35 +541,90 @@ test("motion audio: a cue at 0 ms plays from the start; rewritten music reloads"
       ],
       sfx: [{ id: "pop", src: "audio/pop.wav", atMs: 0, volume: 0.7 }],
     };
+    const plays = () => fake.of("pop.wav").reduce((n, a) => n + a.played, 0);
     const audio = new MotionAudio();
     // Play from the very start: the 0 ms effect sounds exactly once.
     audio.sync(bundle, 0, true, true, []);
     audio.sync(bundle, 16, true, false, []);
     audio.sync(bundle, 32, true, false, []);
-    const effects = made.filter((a) => a.src.includes("pop.wav"));
-    expect(effects.reduce((n, a) => n + a.played, 0)).toBe(1);
-    // Playing from elsewhere does not fire a cue that is already behind.
+    expect(plays()).toBe(1);
+    // Playing from elsewhere does not fire an effect that is already over.
     audio.pause();
-    made.length = 0;
     audio.sync(bundle, 500, true, true, []);
+    await settle();
     audio.sync(bundle, 516, true, false, []);
-    expect(
-      made
-        .filter((a) => a.src.includes("pop.wav"))
-        .reduce((n, a) => n + a.played, 0),
-    ).toBe(0);
+    expect(plays()).toBe(1);
     // The same path with new content (new asset stamp) loads a fresh player.
-    made.length = 0;
+    fake.made.length = 0;
     bundle.assetsRevision = "two";
     audio.sync(bundle, 600, true, true, []);
     expect(
-      made.some((a) => a.src.includes("bed.wav") && a.src.includes("two")),
+      fake.made.some((a) => a.src.includes("bed.wav") && a.src.includes("two")),
     ).toBe(true);
   } finally {
-    // Leave no trace: other tests share this process.
-    for (const [name, value] of Object.entries(saved))
-      if (value === undefined) delete g[name];
-      else g[name] = value;
+    fake.restore();
+  }
+});
+
+test("motion audio: pause stops running effects; play and seek go on in the middle of a long one", async () => {
+  const fake = fakeAudio({ "rain.wav": 10, "pop.wav": 0.1 });
+  try {
+    const bundle = fixture();
+    bundle.edits.audio = {
+      music: [],
+      sfx: [
+        { id: "rain", src: "audio/rain.wav", atMs: 1000, volume: 0.5 },
+        { id: "pop", src: "audio/pop.wav", atMs: 1000, volume: 0.5 },
+      ],
+    };
+    const scene = [{ id: "s", src: "audio/scene.wav", atMs: 1010, volume: 1 }];
+    const audio = new MotionAudio();
+    audio.sync(bundle, 990, true, true, scene);
+    audio.sync(bundle, 1015, true, false, scene);
+    expect(fake.sounding()).toHaveLength(3);
+    audio.pause();
+    expect(fake.sounding()).toHaveLength(0);
+    // Play again: the long ones continue where the playhead is.
+    audio.sync(bundle, 5000, true, true, scene);
+    await settle();
+    expect(fake.sounding().map((a) => a.currentTime)).toEqual([4, 3.99]);
+    // A seek while playing replaces them, and past the end there is silence.
+    audio.sync(bundle, 3000, true, true, []);
+    await settle();
+    expect(fake.sounding().map((a) => a.currentTime)).toEqual([2]);
+    audio.sync(bundle, 11500, true, true, []);
+    await settle();
+    expect(fake.sounding()).toHaveLength(0);
+  } finally {
+    fake.restore();
+  }
+});
+
+test("motion audio: an effect that loads after a pause stays silent; a late one catches up", () => {
+  const fake = fakeAudio({ "rain.wav": 10 }, false);
+  try {
+    const bundle = fixture();
+    bundle.edits.audio = {
+      music: [],
+      sfx: [{ id: "rain", src: "audio/rain.wav", atMs: 0, volume: 0.5 }],
+    };
+    const audio = new MotionAudio();
+    const load = () => {
+      const sample = fake.of("rain.wav")[0];
+      sample.readyState = 4;
+      sample.listeners.loadedmetadata();
+    };
+    audio.sync(bundle, 2000, true, true, []);
+    audio.pause();
+    load();
+    expect(fake.sounding()).toHaveLength(0);
+    fake.of("rain.wav")[0].readyState = 0;
+    audio.sync(bundle, 2000, true, true, []);
+    audio.sync(bundle, 2600, true, false, []);
+    load();
+    expect(fake.sounding().map((a) => a.currentTime)).toEqual([2.6]);
+  } finally {
+    fake.restore();
   }
 });
 
