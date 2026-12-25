@@ -4,6 +4,18 @@ All notable changes to DemoHunter are documented here. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-25
+
+The fix is in Studio. The `demohunter` npm package has the same code as 0.2.0.
+
+### Fixed
+
+- DemoHunter Studio (alpha): **Pause stops sound effects**, not only music and speech. A seek stops them too, and when you press Play in the middle of a long effect, you hear it from there.
+
+### Changed
+
+- The Studio desktop app has the same version number as the release.
+
 ## [0.2.0] - 2026-12-23
 
 Everything since 0.1.0. The Studio changes are in this repository; the `demohunter` npm package does not contain Studio.
@@ -57,6 +69,7 @@ Initial public release.
 - OpenAI narration with deterministic local cache, atomic writes, sha256 integrity, and offline reuse.
 - Portable Zod-validated `manifest.json` for downstream consumers.
 
-[Unreleased]: https://github.com/oaiz-io/demohunter/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/oaiz-io/demohunter/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/oaiz-io/demohunter/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/oaiz-io/demohunter/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/oaiz-io/demohunter/releases/tag/v0.1.0
