@@ -58,7 +58,17 @@ Element overrides accept a captured target (`ref`, `nodeId` with optional `docum
 
 A layer of the scene kit's stage is a scene target too: `{"scene": "scenes/title.html", "selector": "stage-layer[data-layer=\"arm\"]"}`. The name is the layer's `name` in the code; a second layer with the same name is `arm 2`. The stage applies the override after the scene has set its frame, and before it is drawn: `transform`, `text` and `hidden`, and in `style`: `rotate` (`"5deg"`), `opacity` (multiplies), `color` and `font-size` (texts; `color` also lines), `--layer-bend` (0–4, strength of its bending), `--layer-delay` (ms; the layer shows an earlier moment of the scene), `--layer-above` and `--layer-below` (the name of another layer). Other style properties do nothing on a layer. `animations` may target layers.
 
-A comment may have a `target` (a scene target) instead of an `elementRef`. `audio.music[]` and `audio.sfx[]` may have a `title`, which Studio shows on the timeline. `POST /api/timeline` moves or trims one item; a new scene length also moves everything that starts after that scene.
+**`motion`** on an element edit changes how a part of a scene moves (scene targets only: a stage layer, or an element with CSS or Web animations). Times are the scene's own ms. All fields are optional:
+
+- `speed`: 2 is twice as fast, from the scene's start.
+- `time`: `[[ms, madeMs, ease?], …]`. At `ms` the part shows what the scene made for `madeMs`. Straight between points unless an ease is given; 1:1 before the first and after the last. With `speed`, the moment shown is `speed × time(ms)`.
+- `amount` (layers): `{"rotation": {"by": 1.5, "around": 10}}` moves 1.5 times as far from the resting value 10. For `x`, `y`, `z`, `scale`, `scaleX`, `scaleY`, `skew`, `rotation`, `rotX`, `rotY`.
+- `keys`: poses on top, as `track()` keys: `{"y": [[800, 0], [1000, -60, "sine"], [1400, 0, "sine"]]}`. `x`, `y` (page px) and `rotation` (degrees) are added; `scaleX`, `scaleY` and `opacity` multiply. The first and last value hold.
+- `fps`: the part moves in this many steps a second, with its poses (12: on twos).
+
+Only the part's own values come from the other moment. Its parents, the camera and the light stay in the present, so a hand stays on its arm. `--layer-delay` uses the same rule. Parts whose code reads another part's place are not tied for the stage: give them the same `motion`. In `apply_element_edit`, `motion` replaces the fields that it has; `null` clears a field, or all of `motion`. `also` changes more parts in the same undo step.
+
+A comment may have a `target` (a scene target) instead of an `elementRef`, and an `endMs` when it is about a stretch of film that starts at `timeMs`. `audio.music[]` and `audio.sfx[]` may have a `title`, which Studio shows on the timeline. `POST /api/timeline` moves or trims one item; a new scene length also moves everything that starts after that scene.
 
 The direct editor and MCP `apply_element_edit` share a targeted patch operation. It changes only the supplied text, style properties, visibility or transform fields. A null text, style value or transform clears that override; `reset: true` removes all overrides for that exact target. The browser keeps drafts until a revision-checked save succeeds. Conflicts require an explicit choice. A drag or resize saves once at its end. Inline canvas text editing saves a single `text` patch through the same operation when you press Enter or Tab, or click outside. Multi-line text also saves `style["white-space"]: "pre-line"` on elements that would otherwise collapse line breaks.
 

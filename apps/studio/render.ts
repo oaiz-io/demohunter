@@ -101,7 +101,9 @@ async function open(
       report(`${at ? `${at[1]}${at[2] ?? ""}: ` : ""}${error.message}`);
     });
     const prepare = async () => {
-      await page.goto(`${preview.url}/?render=1`);
+      // Not its "load": with scene pages coming in, the browser sometimes never
+      // reports that. What a frame needs is waited for below.
+      await page.goto(`${preview.url}/?render=1`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(
         () => (window as any).__replayLab?.state().ready === true,
       );

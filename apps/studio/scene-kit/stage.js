@@ -469,7 +469,7 @@ export function createStage(given = {}) {
     if (!["mirror", "ground"].includes(props.beyond)) throw new Error(`Unknown beyond "${props.beyond}". Use mirror or ground.`);
     if (!BLENDS.includes(props.blend)) throw new Error(`Unknown blend "${props.blend}". Use ${BLENDS.join(", ")}.`);
     const layer = { ...props };
-    const hidden = { _kind: kind, _rect: rect, _texture: texture, _space: space, _program: painter(glsl), _index: layers.length, _texels: rect.w, _open: [0, 0, 0, 0], _draw: null, _film: null, _live: null, _words: null, _box: null, _ink: null, _edit: null, _handle: null, _buffer: gl.createBuffer(), _depthMap: null };
+    const hidden = { _kind: kind, _rect: rect, _texture: texture, _space: space, _program: painter(glsl), _index: layers.length, _texels: rect.w, _open: [0, 0, 0, 0], _draw: null, _film: null, _live: null, _words: null, _box: null, _ink: null, _edit: null, _late: null, _handle: null, _buffer: gl.createBuffer(), _depthMap: null };
     for (const [k, value] of Object.entries(hidden)) Object.defineProperty(layer, k, { value, writable: true });
     Object.defineProperty(layer, "name", { value: name, enumerable: true });
     /** Where a point of the layer (picture px) is on the page now: [x, y]. */
@@ -1065,12 +1065,8 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
 
   /** The layers of this frame, the lowest first. */
   const stacked = () => {
-    // The layers without a delay last: then the scene is back at this moment.
-    const late = (l) => l._edit?.delay || -Infinity, byDelay = [...layers].sort((a, b) => (late(a) === late(b) ? 0 : late(b) - late(a)));
-    const keys = new Map(byDelay.map((l) => [l, inTime(l, () => [shown(l) && !(l._film && l._film.shown < 0), l.order ?? depthOf(l)])]));
-    goTo(0);
     // A film without its first picture yet (live preview) is not drawn.
-    const list = layers.filter((l) => keys.get(l)[0]).sort((a, b) => keys.get(a)[1] - keys.get(b)[1] || a._index - b._index);
+    const list = layers.filter((l) => shown(l) && !(l._film && l._film.shown < 0)).sort((a, b) => (a.order ?? depthOf(a)) - (b.order ?? depthOf(b)) || a._index - b._index);
     for (const layer of [...list]) {
       const by = layer._edit?.above ?? layer._edit?.below, other = by && list.find((l) => l !== layer && l._handle?.dataset.layer === by);
       if (!other) continue;
@@ -1099,7 +1095,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
       gl.generateMipmap(gl.TEXTURE_2D);
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     }
-    goTo(0);
+    goTo(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, main.draw);
     gl.viewport(0, 0, cw, ch);
     gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
@@ -1110,7 +1106,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
     gl.bindVertexArray(geometry);
     const view = viewMatrix();
     for (const layer of order) inTime(layer, () => { drawOne(layer, view); hands.follow(layer); });
-    goTo(0);
+    goTo(null);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, main.draw);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, main.out);
     gl.blitFramebuffer(0, 0, cw, ch, 0, 0, cw, ch, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -1164,8 +1160,8 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
   // A mistake in the page must stop an export with its message, not hang it.
   addEventListener("error", (event) => failed(event.error ?? new Error(event.message)));
   addEventListener("unhandledrejection", (event) => failed(event.reason));
-  const rest = [];
-  const remember = (o) => rest.push([o, Object.fromEntries(Object.entries(o).filter(([k]) => k !== "name").map(([k, v]) => [k, copy(v)]))]);
+  const rest = [], fields = new Map();
+  const remember = (o) => { const keys = Object.keys(o).filter((k) => k !== "name"); fields.set(o, keys); rest.push([o, Object.fromEntries(keys.map((k) => [k, copy(o[k])]))]); };
   const relax = () => { for (const layer of layers) for (const fn of Array.isArray(layer.deform) ? layer.deform : [layer.deform]) fn?.reset?.(); };
   const restore = (again) => {
     // Also the pins that only the last frame used.
@@ -1175,30 +1171,67 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
     relax();
   };
   let frame = null, catching = null;
-  /** Everything as it is at `time`, with the edits made in Studio. */
-  let moment = 0, shifted = 0;
-  const setFrame = (time, again = false) => {
-    ms = moment = time;
-    shifted = 0;
+  /** The layers' own values: what the scene sets on them. */
+  const own = (o) => Object.fromEntries(fields.get(o).map((k) => [k, copy(o[k])]));
+  const put = (o, values) => { for (const [k, v] of Object.entries(values)) o[k] = copy(v); };
+  /** Run the scene's function. `clock`: which moment a layer shows, for parts
+   * that move in steps (twos() in move.js). */
+  const run = (time, again, clock) => {
+    ms = time;
     restore(again);
-    frame(time);
+    window.demohunterScene.clock = clock && { made: time, step: clock };
+    try { frame(time); } finally { delete window.demohunterScene.clock; }
+  };
+  /** Everything as it is at `time`, with the edits made in Studio. A layer
+   * with another time takes its own values from that moment of the scene.
+   * What carries it, the camera and the light stay at this one. */
+  let moment = 0, away = null, here = null;
+  const setFrame = (time) => {
+    moment = time; away = here = null;
+    const moments = new Map(), taken = [];
+    for (const layer of layers) {
+      const e = layer._edit, at = Math.max(0, time - (e?.delay ?? 0));
+      layer._late = null;
+      if (at === time) continue;
+      const step = (fps) => (e.clock ? e.clock((Math.floor((time * fps) / 1000 + 1e-6) * 1000) / fps) : undefined);
+      const key = `${at}|${step(12)}`;
+      if (!moments.has(key)) moments.set(key, { at, step: e.clock && step, of: [] });
+      moments.get(key).of.push(layer);
+      layer._late = moments.get(key);
+    }
+    for (const late of moments.values()) {
+      run(late.at, taken.length > 0, late.step);
+      for (const layer of late.of) taken.push([layer, own(layer)]);
+    }
+    run(time, taken.length > 0);
+    for (const [layer, values] of taken) put(layer, values);
     hands.apply();
   };
-  /** A layer with a delay lives at another moment of the scene; the camera,
-   * the light and the look stay at this one. */
-  const goTo = (delay) => {
-    if (delay === shifted || !frame) return;
-    const now = moment, kept = [camera, light, look].map((o) => [o, { ...o }]);
-    setFrame(Math.max(0, now - delay), true);
-    for (const [o, values] of kept) Object.assign(o, values);
-    moment = now; shifted = delay;
+  /** Bending, particles, films and actors are drawn from what the scene's
+   * code remembers: bring it to a layer's moment (null: back to this one),
+   * with every layer's own values as they are. */
+  const goTo = (late) => {
+    if (late === away || !frame) return;
+    const all = [camera, light, look, ...pictures];
+    here ??= [...layers, ...all].map((o) => [o, own(o)]);
+    run(late ? late.at : moment, true, late?.step);
+    for (const [o, values] of here) put(o, values);
+    away = late;
   };
-  /** Leaves the scene at that moment: layers with one delay cost one frame.
-   * Whoever calls it ends with goTo(0). */
-  const inTime = (layer, fn) => { goTo(layer._edit?.delay ?? 0); return fn(); };
+  /** Draw or measure a layer at its moment. End with goTo(null). */
+  const inTime = (layer, fn) => {
+    // A pinned layer rides on its parent's bending, at the parent's moment.
+    const need = layer.deform || layer._draw || layer._live ? layer._late : layer.pin && layer.parent ? layer.parent._late : null;
+    goTo(need);
+    // A film plays at its own layer's moment, whatever carries it.
+    if (away === layer._late || (away && !layer._film)) return fn();
+    const now = ms;
+    ms = layer._late?.at ?? moment;
+    try { return fn(); } finally { ms = now; }
+  };
   const seeks = () => {
     const all = layers.filter((l) => l._film).map((l) => inTime(l, () => (shown(l) ? showFilm(l) : null))).filter(Boolean);
-    goTo(0);
+    goTo(null);
     return all;
   };
   const draw = (time) => {
@@ -1284,7 +1317,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
       return out[3] / 255;
     };
     const api = {
-      /** { name: { x, y, scaleX, scaleY, rotate, opacity, hidden, text, color, size, bend, delay, above, below, unseen } }: used from the next frame. */
+      /** { name: { x, y, scaleX, scaleY, rotate, opacity, hidden, text, color, size, bend, delay, clock, amount, above, below, unseen } }: used from the next frame. */
       edit(next) { edits = next ?? {}; for (const [name, layer] of names) layer._edit = edits[name] ?? null; },
       /** Names of the layers at a page point, the top one first. */
       pick(x, y, all = false) {
@@ -1298,7 +1331,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
           // Letters are thin: their box counts.
           if (l._words || inTime(l, () => seenAt(l, x, y)) > 0.3) { found.push(l._handle.dataset.layer); if (!all) break; }
         }
-        goTo(0);
+        goTo(null);
         return found;
       },
       /** How far to move a layer (its x, y) so that it moves dx, dy on the page. */
@@ -1312,8 +1345,42 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
           const m = [a[0] - o[0], b[0] - o[0], a[1] - o[1], b[1] - o[1]], d = m[0] * m[3] - m[1] * m[2];
           return Math.abs(d) < 1e-6 ? [1, 0, 0, 1] : [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d];
         });
-        goTo(0);
+        goTo(null);
         return per;
+      },
+      /** The motion that a person sees and edits: every layer's own values at
+       * `times`, and the path of `name` on the page. `edits(ms)` as for
+       * edit(). The frame on the page stays. */
+      motion(name, times, editsAt) {
+        if (!frame) return;
+        const now = moment, kept = edits, me = names.get(name), path = [], all = {};
+        const values = (l) => ({ x: l.x, y: l.y, z: l.z, scale: l.scale, scaleX: l.scaleX, scaleY: l.scaleY, skew: l.skew, rotation: l.rotation, rotX: l.rotX, rotY: l.rotY, opacity: l.opacity, drawn: l.line ? l.line.to - l.line.from : (l.reveal?.t ?? 0) });
+        for (const [n] of names) all[n] = { shown: [], values: {} };
+        try {
+          for (const time of times) {
+            api.edit(editsAt(time));
+            setFrame(time);
+            for (const [n, l] of names) {
+              const into = all[n];
+              into.shown.push(shown(l));
+              for (const [k, v] of Object.entries(values(l))) (into.values[k] ??= []).push(v);
+            }
+            if (!me || me._draw || me._live) continue;
+            const at = shown(me) && inTime(me, () => spot(me, inked(me)));
+            path.push(at ? [at.x, at.y] : null);
+            if (me.deform) {
+              // Bent by the scene: how far its middle and one corner go.
+              const r = me._rect, p = inTime(me, () => deformed(me, { x: r.x + r.w / 2, y: r.y + r.h / 2, z: 0 })), q = inTime(me, () => deformed(me, { x: r.x, y: r.y, z: 0 }));
+              const bent = all[name].values;
+              (bent.bendX ??= []).push(p.x + q.x); (bent.bendY ??= []).push(p.y + q.y);
+            }
+            goTo(null);
+          }
+        } finally {
+          api.edit(kept);
+          setFrame(now);
+        }
+        return { all, path };
       },
       /** The next layer above (1) or below (-1) that this one touches. */
       neighbour(name, way) {
@@ -1332,6 +1399,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
       pick: (x, y, all) => { const own = api.pick(x, y, all); return own.length && !all ? own : [...own, ...before.pick(x, y, all)]; },
       unit: (name) => (names.has(name) ? api : before).unit(name),
       neighbour: (name, way) => (names.has(name) ? api : before).neighbour(name, way),
+      motion: (name, times, editsAt) => (names.has(name) ? api : before).motion(name, times, editsAt),
     };
     return {
       start() { canvas.after(box); layers.forEach(give); api.edit(edits); },
@@ -1342,6 +1410,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
           const wait = layer._words?.set(e?.text, e?.color, e?.size);
           if (wait) waits.push(wait);
           if (!e) continue;
+          for (const [prop, by, around] of e.amount ?? []) if (typeof layer[prop] === "number") layer[prop] = around + (layer[prop] - around) * by;
           layer.x += e.x ?? 0; layer.y += e.y ?? 0;
           layer.scaleX *= e.scaleX ?? 1; layer.scaleY *= e.scaleY ?? 1;
           layer.rotation += e.rotate ?? 0;
@@ -1377,7 +1446,7 @@ precision highp float; in vec2 v; out vec4 o; uniform sampler2D a; void main(){ 
   /** For `studio measure`: what is where in the frame drawn last. */
   const probe = () => {
     const all = layers.filter((l) => !l._draw && !l._live).map((l) => inTime(l, () => spot(l)));
-    goTo(0);
+    goTo(null);
     return all;
   };
   const inked = ({ _rect: r, _ink: k }) => (k ? { x: r.x + k[0] * r.w, y: r.y + k[1] * r.h, w: (k[2] - k[0]) * r.w, h: (k[3] - k[1]) * r.h } : r);

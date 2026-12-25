@@ -115,9 +115,21 @@ The same controls work on recorded page elements, HTML scenes and overlays. Chan
 
 ### Edit a drawn film
 
-A scene that draws on the stage (`kit/stage.js`) is edited the same way. Every sprite, part, text, line and video on the stage is a layer. Click what you see: Studio selects the top layer that is opaque at that point. **Option-click** selects the layer behind it. Then drag it, resize it with a corner (it keeps its proportions; Shift frees them) or turn it with the round handle. Double-click a text to rewrite it. The Edit panel also has color and font size (texts and lines), rotation, **Delay** (the layer plays this many ms later), **Bend** (less or more of its bending, when it bends), **Bring forward** and **Send back**. The scene keeps its own motion. Your change lies on top of it for the whole scene, in the preview and in the export. To change the motion itself, write a note on the layer and send it to your agent.
+A scene that draws on the stage (`kit/stage.js`) is edited the same way. Every sprite, part, text, line and video on the stage is a layer. Click what you see: Studio selects the top layer that is opaque at that point. **Option-click** selects the layer behind it. Then drag it, resize it with a corner (it keeps its proportions; Shift frees them) or turn it with the round handle. Double-click a text to rewrite it. The Edit panel also has color and font size (texts and lines), rotation, **Delay** (the layer plays this many ms later), **Bend** (less or more of its bending, when it bends), **Bring forward** and **Send back**. The scene keeps its own motion. Your change lies on top of it for the whole scene, in the preview and in the export. To change how it moves, see below.
 
 Give layers a clear `name` in the code: it is the name in Studio. Edits belong to that name. A film with an older copy of the kit must be updated first: `bun run studio kit <project-dir> --refresh-kit`.
+
+### Edit how a part moves
+
+Select a part of a scene. The strip above the timeline shows its moves at the scale of the scene, and the picture shows its path. This works for every layer of a drawn scene, however its code is written, and for elements with a CSS or Web animation.
+
+- **When:** drag a move to start it earlier or later. Drag an end to make it slower or faster. The other moves stay where they are. An end holds on to the playhead and to sounds; hold Option to turn that off.
+- **How:** in the Edit panel, **Speed** changes all its motion, **Amount** makes it move more or less, and **Starts and stops** makes a move softer or livelier.
+- **One moment:** turn on **Only here** (`K`), go to the moment, then drag, turn or resize the part. That makes a pose; before and after it the part is as made. Drag its diamond to change when, press Delete on it to take it away.
+- **The path:** drag a dot on the path to bend it there.
+- **What goes with it:** when the code ties other parts to this one, "With it" names them and changes them too. Clear it to change one part alone. After you move a move, a button offers to move its sounds.
+
+**Reset motion** takes all of it away, and ⌘Z undoes one step. Everything saves as `motion` in `edits.json`; the scene's code stays as it is, and the export shows the same as the preview. For a new action, a new joint or a feeling ("make it look tired"), click the move and write a note: your agent gets the part, its lines of code and the stretch of time.
 
 ### Edit the timeline
 

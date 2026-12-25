@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   elementTransformSchema,
+  motionSchema,
   type ReplayEdits,
   type Target,
 } from "./model.js";
@@ -18,6 +19,18 @@ export const elementPatchSchema = z
         y: elementTransformSchema.shape.y.removeDefault().optional(),
         scaleX: elementTransformSchema.shape.scaleX.removeDefault().optional(),
         scaleY: elementTransformSchema.shape.scaleY.removeDefault().optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    /** Each given field replaces that field; null takes it, or all, away. */
+    motion: z
+      .object({
+        speed: motionSchema.shape.speed.nullable(),
+        time: motionSchema.shape.time.nullable(),
+        amount: motionSchema.shape.amount.nullable(),
+        keys: motionSchema.shape.keys.nullable(),
+        fps: motionSchema.shape.fps.nullable(),
       })
       .strict()
       .nullable()

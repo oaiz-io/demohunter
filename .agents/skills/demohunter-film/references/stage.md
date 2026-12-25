@@ -32,7 +32,12 @@ Several pictures can be on one stage. HTML text above the canvas is fine: use no
 
 The same part may be used twice (a glow copy, a night copy).
 
-**Give each layer a `name` that a person understands** (`name: "left arm"`). The person can click it in Studio, move it, turn it and write a note on it, and the name comes to you with the note. Keep in one layer what moves as one thing, and put a limb in its own layer. Edits by hand lie on top of your motion: do not remove them when you change the code.
+**Give each layer a `name` that a person understands** (`name: "left arm"`). The person can click it in Studio, move it, turn it and write a note on it, and the name comes to you with the note. Keep in one layer what moves as one thing, and put a limb in its own layer. Edits by hand lie on top of your motion: do not remove them when you change the code. The person can also change how a part moves (`motion` on its element in `edits.json`: other times, speed, amount, poses). To make that easy:
+
+- **Use a real `parent`** for what sits on something else. A part whose code only copies another part's place comes loose when a person moves that one alone.
+- **Let one part be one thing that moves**, with rests between its actions. The rests are where Studio finds the moves.
+- **When you change a scene that has `motion` edits**, keep the layer's `name` and look at the result: the times in `motion` are those of the old code. When you build the same change into the code, take the edit away (`apply_element_edit` with `motion: null`).
+- **For a small wish on one part** ("a bit later", "wider"), `motion` with `apply_element_edit` is enough. For a new action, change the code.
 
 ## 3. Layer properties
 

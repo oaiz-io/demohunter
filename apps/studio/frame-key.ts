@@ -8,7 +8,7 @@ import {
 } from "./model.js";
 
 /** Bump when the renderer's output changes, so old images are not reused. */
-const RENDER_VERSION = 1;
+const RENDER_VERSION = 2;
 
 /** When each recorded element exists (source time), by ref and by node. */
 export type ElementSpans = Map<string, [number, number]>;

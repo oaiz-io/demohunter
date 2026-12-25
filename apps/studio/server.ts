@@ -454,6 +454,7 @@ export async function createReplayHandler(
                 elementRef: z.string().optional(),
                 target: targetSchema.optional(),
                 timeMs: z.number().finite().nonnegative(),
+                endMs: z.number().finite().nonnegative().optional(),
                 body: z.string().min(1).max(10000),
                 author: z.string().optional(),
               })
@@ -483,6 +484,11 @@ export async function createReplayHandler(
             revision: z.string(),
             target: targetSchema,
             patch: elementPatchSchema,
+            // Parts that change with it: one step to undo.
+            also: z
+              .array(z.object({ target: targetSchema, patch: elementPatchSchema }).strict())
+              .max(200)
+              .optional(),
           })
           .strict()
           .parse(await body(req));
@@ -490,6 +496,7 @@ export async function createReplayHandler(
           input.revision,
           input.target,
           input.patch,
+          input.also,
         );
         return json(res, { revision: result.revision });
       }

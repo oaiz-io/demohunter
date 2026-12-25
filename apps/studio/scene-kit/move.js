@@ -157,8 +157,13 @@ export function noise(x, y = 0, seed = 1) {
 export const drift = (ms, period = 2000, seed = 1) =>
   noise(ms / period, 0, seed) * 0.7 + noise((ms / period) * 2.3, 9, seed) * 0.3;
 
-/** Time in steps: 12 a second reads as drawn "on twos". */
-export const twos = (ms, fps = 12) => (Math.floor((ms * fps) / 1000 + 1e-6) * 1000) / fps;
+/** Time in steps: 12 a second reads as drawn "on twos". A part that Studio
+ * plays faster or slower keeps its 12 steps a second. */
+export const twos = (ms, fps = 12) => {
+  const clock = globalThis.demohunterScene?.clock;
+  if (clock && ms === clock.made) return clock.step(fps);
+  return (Math.floor((ms * fps) / 1000 + 1e-6) * 1000) / fps;
+};
 
 /** A smooth line through points [[x, y], …], sampled at even speed. */
 export function path(points, { closed = false } = {}) {

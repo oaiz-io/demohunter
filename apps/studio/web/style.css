@@ -2788,6 +2788,198 @@ body[data-tool="comment"] #select-layer {
   height: 15px;
   background: #304f9a;
 }
+/* How the selected part moves, at the scale of its scene ------------------ */
+.motion-strip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.motion-strip[hidden] {
+  display: none;
+}
+.motion-name {
+  width: 108px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: var(--leading-tight);
+}
+.motion-name strong {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.motion-name span {
+  font: var(--text-micro) / 14px var(--font-mono);
+  color: var(--color-graphite);
+}
+.motion-lane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  border-radius: var(--radius-xs);
+  background: linear-gradient(var(--color-desk), var(--color-desk)) 0 14px / 100% 24px no-repeat;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+.motion-tick {
+  position: absolute;
+  top: 0;
+  padding-left: 3px;
+  border-left: 1px solid var(--color-line-strong);
+  font: 9px / 12px var(--font-mono);
+  color: var(--color-graphite);
+  pointer-events: none;
+}
+.motion-shown {
+  position: absolute;
+  top: 35px;
+  height: 3px;
+  background: var(--color-line-strong);
+  pointer-events: none;
+}
+.motion-move {
+  position: absolute;
+  top: 16px;
+  height: 17px;
+  min-width: 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-agent-line);
+  box-shadow:
+    inset 2px 0 0 var(--color-agent),
+    inset -2px 0 0 var(--color-agent);
+  cursor: inherit;
+}
+.motion-move.selected {
+  background: #a9bdf8;
+}
+.motion-move.dragging {
+  z-index: 3;
+}
+.motion-move.dragging::before {
+  content: attr(data-at);
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 2px);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--color-agent);
+  color: #fff;
+  font: 11px/16px var(--font-mono);
+  white-space: nowrap;
+}
+.motion-pose {
+  position: absolute;
+  z-index: 2;
+  top: 19px;
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  border: 1.5px solid var(--color-ink);
+  border-radius: 1px;
+  background: var(--color-highlighter);
+  transform: rotate(45deg);
+  cursor: ew-resize;
+}
+.motion-pose.rest {
+  background: var(--color-paper);
+}
+.motion-pose.selected {
+  box-shadow: 0 0 0 2px var(--color-agent);
+}
+.motion-playhead {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--color-correction);
+  pointer-events: none;
+}
+.motion-only {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-micro);
+  white-space: nowrap;
+}
+.motion-only[aria-pressed="true"] {
+  border-color: var(--color-ink);
+  background: var(--color-highlighter);
+}
+/* A drag changes this moment only: the outline says so. */
+.only-here .direct-outline {
+  border: 1.5px dashed var(--color-ink);
+}
+.motion-path {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.motion-path path {
+  fill: none;
+  stroke: var(--color-agent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  paint-order: stroke;
+}
+.motion-path circle {
+  fill: var(--color-paper);
+  stroke: var(--color-agent);
+  stroke-width: 1.5;
+  pointer-events: auto;
+  cursor: move;
+}
+.motion-path circle:hover {
+  fill: var(--color-highlighter);
+}
+.motion-group {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line-strong);
+}
+.motion-group h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+.motion-group [hidden],
+.motion-group[hidden] {
+  display: none !important;
+}
+.motion-group select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-paper);
+}
+.motion-group > div > .direct-field {
+  margin-top: 12px;
+}
+.motion-ties {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 12px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--color-graphite);
+}
+#panel-edit .motion-ties input {
+  width: auto;
+  margin: 1px 0 0;
+}
 /* What a click would select in a scene page, by name. */
 /* A timeline block in the hand, with its new time. */
 .lanes [data-kind].selected {

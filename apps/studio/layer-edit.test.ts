@@ -81,7 +81,7 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(preview.url, { timeout: 40000 });
+  await page.goto(preview.url, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => (window as any).__replayLab?.state().ready);
   await page.evaluate(async () => { await (window as any).__replayLab.scenesReady(); (window as any).__replayLab.seek(0); });
   await page.locator('[data-tab="edit"]').click();

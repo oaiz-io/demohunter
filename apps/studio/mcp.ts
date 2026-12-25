@@ -551,23 +551,29 @@ export function createReplayMcp(
   );
   tool(
     "apply_element_edit",
-    "Apply/reset persistent text, CSS, visibility or position/scale overrides. Use elementRef for recorded elements, or target with scene and selector for HTML scenes. A layer that a scene draws with kit/stage.js is stage-layer[data-layer=\"name\"]: move, scale, rotate (style.rotate \"5deg\"), opacity, hidden, text, color (#rrggbb or rgb()) and font-size work, and style --layer-bend (0..4, 1 as authored), --layer-delay (ms), --layer-above / --layer-below (another layer's name). Preserves the captured events and authored HTML.",
+    "Apply/reset persistent text, CSS, visibility or position/scale overrides. Use elementRef for recorded elements, or target with scene and selector for HTML scenes. A layer that a scene draws with kit/stage.js is stage-layer[data-layer=\"name\"]: move, scale, rotate (style.rotate \"5deg\"), opacity, hidden, text, color (#rrggbb or rgb()) and font-size work, and style --layer-bend (0..4, 1 as authored), --layer-delay (ms), --layer-above / --layer-below (another layer's name). `motion` changes how a part of a scene page moves, on top of the scene's code, in the scene's own ms: speed (2 = twice as fast), time [[ms, madeMs, ease?], …] (at ms, show it as it was made at madeMs: later, longer, held, backwards), amount { rotation: { by: 0.5, around: -16 } } (layers only: distance from a resting value), keys { rotation: [[900, 0], [1200, 12, \"sine\"], [1600, 0]] } (poses on top: x, y px and rotation degrees are added, scaleX, scaleY and opacity multiplied), fps 12 for a part that moves on twos. A given field replaces that field, null removes it. For a new action change the scene's code instead. Preserves the captured events and authored HTML.",
     z
       .object({
         expectedRevision: revision,
         elementRef: ref.optional(),
         target: targetSchema.optional(),
         ...elementPatchSchema.shape,
+        also: z
+          .array(z.object({ target: targetSchema, patch: elementPatchSchema }).strict())
+          .max(200)
+          .optional()
+          .describe("Other parts to change in the same step, for example an eye that goes with its head."),
       })
       .refine(
         (v) => Number(!!v.elementRef) + Number(!!v.target) === 1,
         "Give elementRef or target.",
       ),
-    async ({ expectedRevision, elementRef, target, ...patch }, t) => {
+    async ({ expectedRevision, elementRef, target, also, ...patch }, t) => {
       const result = await t.workspace.editElement(
         expectedRevision,
         target ?? { ref: elementRef! },
         patch,
+        also,
       );
       return {
         revision: result.revision,
@@ -814,6 +820,7 @@ export function createReplayMcp(
         .optional()
         .describe("Instead of elementRef: { scene, selector } of a scene page."),
       timeMs: time,
+      endMs: time.optional().describe("With timeMs as its start: the stretch of film that is meant."),
       body: z.string().min(1),
       author: z.string().optional(),
     }),

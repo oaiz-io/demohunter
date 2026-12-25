@@ -7,7 +7,9 @@ import {
   type SceneObject,
 } from "./scenes.js";
 import { ItemEditor } from "./item-editor.js";
-import { elementKey, layerName } from "../element-edit-core.js";
+import { effectiveElementEdit, elementKey, layerName, type ElementEdit } from "../element-edit-core.js";
+import { hasPoses, poseAt } from "../motion-edit.js";
+import { MotionEditor } from "./motion-editor.js";
 import {
   ElementEditor,
   sceneEntry,
@@ -75,6 +77,7 @@ const motionAudio = new MotionAudio();
 const elementOverrides = new ElementOverrides();
 let elementEditor: ElementEditor | undefined;
 let itemEditor: ItemEditor | undefined;
+let motionEditor: MotionEditor | undefined;
 /** Lengths of sound files, read from their headers once. */
 const soundLengths = new Map<string, number | undefined>();
 function soundLength(src: string): number | undefined {
@@ -528,10 +531,58 @@ function applyOverrides(): void {
   }
   if (style.textContent !== bundle.css) style.textContent = bundle.css;
   elementOverrides.restore();
-  elementOverrides.apply(
-    elementEditor?.edits() ?? bundle.edits.elements,
-    findTargets,
-  );
+  const edits = elementEditor?.edits() ?? bundle.edits.elements;
+  elementOverrides.apply([...edits, ...posedElements(edits)], findTargets);
+}
+/** Poses made by hand on page elements, as their place at this moment. (The
+ * stage gives its layers theirs: web/scenes.ts.) */
+function posedElements(edits: ElementEdit[]): ElementEdit[] {
+  return withPoses(edits).flatMap(({ edit, at }) => {
+    const { transform, style, motion } = edit,
+      pose = poseAt(motion, at),
+      keys = motion!.keys!,
+      node = findTargets(edit.target)[0];
+    // The page's own turn stays under a pose, as a hand's does.
+    const turned = () =>
+      inDegrees(style?.rotate ?? node?.ownerDocument.defaultView!.getComputedStyle(node).rotate);
+    const placed = !!(keys.x || keys.y || keys.scaleX || keys.scaleY || transform),
+      // Moved along the page, not along the page's own turn of the element.
+      angle = turned();
+    return [
+      {
+        id: "pose",
+        target: edit.target,
+        ...(placed && { transform: {
+          x: (transform?.x ?? 0) + pose.x,
+          y: (transform?.y ?? 0) + pose.y,
+          scaleX: (transform?.scaleX ?? 1) * pose.scaleX,
+          scaleY: (transform?.scaleY ?? 1) * pose.scaleY,
+        } }),
+        ...((keys.rotation || angle) && { style: { rotate: `${angle + pose.rotation}deg` } }),
+      },
+    ];
+  });
+}
+/** The page elements that have poses, each once: a file can have several
+ * entries for one element, which count together. */
+function withPoses(edits: ElementEdit[]): { edit: ElementEdit; at: number }[] {
+  const targets = new Map(edits.filter((e) => e.motion && layerName(e.target.selector) === undefined).map((e) => [elementKey(e.target), e.target]));
+  return [...targets.values()].flatMap((target) => {
+    const edit = effectiveElementEdit(edits, target)!,
+      at = hasPoses(edit.motion) ? localTimeOf(target) : undefined;
+    return at === undefined ? [] : [{ edit, at }];
+  });
+}
+/** The time of a target's page: the one on screen, when it is in several. */
+function localTimeOf(target: Target): number | undefined {
+  const nodes = findTargets(target),
+    seen = sceneLayer.documents();
+  const node = nodes.find((n) => seen.some((l) => l.document === n.ownerDocument)) ?? nodes[0];
+  return node && sceneLayer.localTime(node);
+}
+function inDegrees(angle: string | undefined): number {
+  const found = /^\s*(-?[\d.]+)(deg|rad|grad|turn)\s*$/i.exec(angle ?? "");
+  return found ? Number(found[1]) * { deg: 1, rad: 180 / Math.PI, grad: 0.9, turn: 360 }[found[2]!.toLowerCase() as "deg"] : 0;
 }
 function drawEffects(): void {
   if (!bundle) return;
@@ -699,6 +750,7 @@ function drawEditor(): void {
     !$("#panel-edit").hidden && idle,
     idle && (!$("#panel-edit").hidden || interactionMode === "comment" || !$("#panel-comments").hidden),
   );
+  if (!renderMode) motionEditor?.update(playing);
 }
 /** A scene page's element on screen now, cut to the frame, in film pixels. */
 function sceneBox(target: Target): DOMRect | undefined {
@@ -821,6 +873,22 @@ function applyAnimations(): void {
       work.push({
         node,
         sampled,
+        transform: computed.transform,
+        opacity: Number(computed.opacity),
+      });
+    }
+  }
+  // A pose can also change how much of an element is seen.
+  const edits = elementEditor?.edits() ?? bundle.edits.elements;
+  for (const { edit, at } of withPoses(edits)) {
+    if (!edit.motion?.keys?.opacity) continue;
+    const { opacity: by } = poseAt(edit.motion, at);
+    for (const element of findTargets(edit.target)) {
+      const node = element as HTMLElement,
+        computed = node.ownerDocument.defaultView!.getComputedStyle(node);
+      work.push({
+        node,
+        sampled: { x: 0, y: 0, scale: 1, rotate: 0, opacity: by },
         transform: computed.transform,
         opacity: Number(computed.opacity),
       });
@@ -1153,6 +1221,7 @@ async function runReload(): Promise<void> {
           elementEditor?.selected?.target.scene
             ? elementEditor.selected
             : undefined,
+        noteRange: () => motionEditor?.noteRange,
         selectScene: (target, time) => {
           pauseAndSeek(time);
           const node = findTargets(target)[0];
@@ -1267,7 +1336,43 @@ async function runReload(): Promise<void> {
       pause: () => setPlaying(false),
       editableOf,
       textLayers,
+      pose: () => motionEditor?.pose(),
     });
+    if (!renderMode)
+      motionEditor ??= new MotionEditor({
+        editor: () => elementEditor!,
+        bundle: () => bundle,
+        resolve: (target) =>
+          findTargets(target).find((node) =>
+            sceneLayer.documents().some((layer) => layer.document === node.ownerDocument),
+          ),
+        sample: (node, target) =>
+          sceneLayer.motionOf(node, target, (read) => {
+            restoreAnimations();
+            elementOverrides.restore();
+            try {
+              read();
+            } finally {
+              applyOverrides();
+              applyAnimations();
+            }
+          }),
+        generation: () => sceneLayer.generation,
+        position: () => position,
+        seek: pauseAndSeek,
+        toWindow: (node, [x, y]) => {
+          const page = sceneLayer.documents().find((layer) => layer.document === node.ownerDocument)?.iframe;
+          if (!page) return;
+          const box = page.getBoundingClientRect();
+          return [box.left + (x * box.width) / page.clientWidth, box.top + (y * box.height) / page.clientHeight];
+        },
+        moveSounds: async (moves) => {
+          for (const { id, atMs } of moves)
+            await itemEditor!.save({ kind: "sfx", id }, () => ({ atMs })).catch(report);
+        },
+        redraw: markDirty,
+        toast,
+      });
     itemEditor ??= new ItemEditor($("#panel-edit"), {
       bundle: () => bundle,
       api,
@@ -1956,6 +2061,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     chooseTool("comment");
   }
+  if (event.code === "KeyK" && motionEditor?.key()) event.preventDefault();
   if (event.code === "KeyS") {
     event.preventDefault();
     tab("narration");

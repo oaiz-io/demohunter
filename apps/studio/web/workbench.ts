@@ -38,6 +38,8 @@ type Hooks = {
   data: () => WorkspaceData;
   bundle: () => ReplayBundle;
   time: () => number;
+  /** The stretch of film that the chosen move takes. */
+  noteRange?: () => { startMs: number; endMs: number } | undefined;
   selection: () => string | undefined;
   select: (ref: string, time?: number) => void;
   /** What is selected in a scene page. */
@@ -192,12 +194,17 @@ export class AgentWorkbench {
         String($(".workspace").classList.contains("focus-mode")),
       );
     };
-    $("#undo").onclick = () =>
-      void hooks
-        .api("/api/undo", { revision: hooks.bundle().revision })
+    // One after the other: a quick second press undoes the edit before.
+    let undone: Promise<unknown> = Promise.resolve();
+    $("#undo").onclick = () => {
+      undone = undone
+        .then(() =>
+          hooks.api("/api/undo", { revision: hooks.bundle().revision }),
+        )
         .then(() => hooks.reload())
         .then(() => toast("Last edit undone"))
         .catch(hooks.error);
+    };
     $("#add-comment").onclick = () => void this.addComment().catch(hooks.error);
     $("#new-comment").addEventListener("keydown", (event) => {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -331,10 +338,11 @@ export class AgentWorkbench {
         this.hooks.time() >= Number(button.dataset.start) &&
           this.hooks.time() < Number(button.dataset.end),
       );
-    const selected = this.selected();
+    const selected = this.selected(),
+      range = this.hooks.noteRange?.();
     setText(
       $("#comment-anchor"),
-      `${selected?.ref ?? this.sceneTarget()?.label ?? this.whole("Recording")} · ${clockMs(this.hooks.time())}`,
+      `${selected?.ref ?? this.sceneTarget()?.label ?? this.whole("Recording")} · ${range ? `${clockMs(range.startMs)}–${clockMs(range.endMs)}` : clockMs(this.hooks.time())}`,
     );
   }
   selectionChanged(): void {
@@ -560,14 +568,16 @@ export class AgentWorkbench {
     try {
       const selected = this.selected(),
         scene = this.sceneTarget(),
-        attach = $<HTMLInputElement>("#attach-comment").checked;
+        attach = $<HTMLInputElement>("#attach-comment").checked,
+        // A move that the person chose: the note is about that stretch.
+        range = attach && !selected ? this.hooks.noteRange?.() : undefined;
       const body = textarea.value;
       const result = await this.hooks.api<{ id: string }>("/api/comments", {
         action: "add",
         expectedRevision: this.hooks.bundle().revision,
         elementRef: attach ? selected?.ref : undefined,
         target: attach && !selected ? scene?.target : undefined,
-        timeMs: this.hooks.time(),
+        ...(range ? { timeMs: range.startMs, endMs: range.endMs } : { timeMs: this.hooks.time() }),
         body,
         author: "You",
       });
@@ -652,7 +662,7 @@ export class AgentWorkbench {
         `Open note ${number}: ${thread.body.slice(0, 80)}`,
       );
       card.querySelector(".comment-author-name")!.textContent = thread.author;
-      card.querySelector(".comment-time")!.textContent = clockMs(thread.timeMs);
+      card.querySelector(".comment-time")!.textContent = `${clockMs(thread.timeMs)}${thread.endMs ? `–${clockMs(thread.endMs)}` : ""}`;
       card.querySelector(".comment-body")!.textContent = thread.body;
       const target = thread.elementRef
         ? this.hooks
